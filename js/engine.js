@@ -113,7 +113,7 @@
 
   /* 这句话能不能配这张图。题库句看关联；自写句在真人各算各分的多人局随便写，单人局和合作局（team）至少一个词要和图沾边，
      否则机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
-  const KINDS = ['obj', 'act', 'mood', 'idea'];
+  const KINDS = D.KINDS;
   const touches = (card, line) => KINDS.flatMap((k) => line.tags[k].filter((x) => D.cardById[card].tags[k].includes(x)));
   const free = (kind) => kind !== 'solo' && kind !== 'team';
   function fits(mode, card, id) {

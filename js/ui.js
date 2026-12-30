@@ -163,7 +163,7 @@
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
   const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i, game.guest)}` : '')).filter(Boolean).join('，');
-  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}${X.levelOf(game) === 'easy' ? '' : '图和句子的寓意，比如离别、陪伴、隔着一段距离，它们也会想到一点。'}`;
+  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
   function whyWrong(m) {
@@ -187,7 +187,7 @@
   function rarity(h) {
     const a = h.options.find((o) => o.author === h.speaker);
     const l = D.lineOf(h.line); if (!bots() && !l.cards) return ''; // 没有机器时，不拿标签评真人写的句子
-    const known = [...l.tags.obj, ...l.tags.act, ...l.tags.mood, ...l.tags.idea], p = D.ai.percentile(a.card, h.line);
+    const known = D.tagsOf(l), p = D.ai.percentile(a.card, h.line);
     const read = l.cards ? '' : known.length ? `机器从这句话里认出了${list(known)}。` : '机器没认出这句话里的词，全凭乱猜。';
     if (!known.length) return read;
     return read + (p >= 0.95 ? '这句话说得直白，熟悉这张图的人一眼就能对上。' : p >= 0.75 ? '这句话和图对得上，也给别的图留了余地。' : p >= 0.5 ? '这句话绕了个弯，要多想一步。' : '这句话藏得很深，要懂出题人才猜得到。');
@@ -535,8 +535,8 @@
   function readOwn() {
     const box = $('pv-own'); if (!box) return;
     if (!bots()) { $('pv-read').textContent = '写什么都行。别太直白，也别让人全都猜不到。'; return; }
-    const duo = X.free(X.kindOf(game)), t = D.cleanLine(box.value), l = t && D.lineOf('w:' + t), known = l ? [...l.tags.obj, ...l.tags.act, ...l.tags.mood, ...l.tags.idea] : [], near = l ? X.touches(view().hand[shown], l) : [];
-    $('pv-read').textContent = !t ? (duo ? '机器只认得常见的词，认不出就乱猜。' : '至少写一个机器认得、和图沾边的词，如“灯”“回家”。')
+    const duo = X.free(X.kindOf(game)), t = D.cleanLine(box.value), l = t && D.lineOf('w:' + t), known = l ? D.tagsOf(l) : [], near = l ? X.touches(view().hand[shown], l) : [];
+    $('pv-read').textContent = !t ? (duo ? '机器只认得常见的词，认不出就乱猜。' : '至少写一个机器认得、和图沾边的词，如“灯”“回家”“红色”。')
       : near.length ? `机器认得${list(known)}，其中${list(near)}和图沾边。${near.length > 3 ? '沾得多，机器容易猜中。' : ''}`
         : known.length ? `机器认得${list(known)}，和这张图不沾边。${duo ? '' : '再加个词。'}` : `机器一个词也没认出来。${duo ? '它会乱猜。' : '再加个词。'}`;
   }
@@ -608,7 +608,7 @@
       theme = b.dataset.n;
       try { localStorage.setItem(THEME, theme); } catch (e) { /* 记不住就下次再选 */ }
       for (const x of app.querySelectorAll('[data-act=theme]')) x.setAttribute('aria-pressed', String(x === b));
-      toast(theme ? `多发${D.THEMES[theme].about}的图` : '80 张图里随便发');
+      toast(theme ? `多发${D.THEMES[theme].about}的图` : `${D.CARDS.length} 张图里随便发`);
     },
     write(b) {
       const old = bookLoad();
