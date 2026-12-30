@@ -1,7 +1,7 @@
 // 运行：node tests/engine.test.js（无需安装依赖）
 'use strict';
 const assert = require('node:assert');
-require('../js/data.js'); require('../js/engine.js'); require('../js/ai.js'); require('../js/art.js'); require('../js/poster.js');
+require('../js/data.js'); require('../js/engine.js'); require('../js/ai.js'); require('../js/daily.js'); require('../js/art.js'); require('../js/poster.js');
 const D = globalThis.Dream, { newGame, act, viewFor, score, pending } = D.engine;
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('✓ ' + name); };
@@ -159,7 +159,7 @@ const setIoU = (a, b) => { const u = new Set([...a, ...b]).size; return u ? a.fi
 const slowFit = (c, l, w) => ['obj', 'act', 'mood', 'idea'].reduce((n, k, i) => n + w[i] * setIoU(D.cardById[c].tags[k], D.lineById[l].tags[k]), 0);
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 test('贴合度：加权交并比，空并集算零，与另写的算式逐对一致', () => {
-  assert.deepEqual(TASTE.slice(1), [[9, 8, 1, 1], [2, 5, 3, 3], [7, 4, 8, 2]]);
+  assert.deepEqual(TASTE.slice(1), [[9, 8, 1, 1], [4, 7, 4, 3], [7, 6, 8, 3]]);
   for (const w of [[4, 3, 3, 1], ...TASTE.slice(1)]) for (const c of D.CARDS) for (const l of D.LINES) {
     const n = fit(c.id, l.id, w); assert(Number.isInteger(n)); assert(near(n / 840, slowFit(c.id, l.id, w)));
   }
@@ -248,10 +248,47 @@ test('全猜中的说明：只在全猜中时出现，诱饵是均衡权重下�
   }
   assert(k > 100);
 });
-test('均势：四席都按机器规则代打，胜率都在 20% 到 30.5% 之间', () => {
+test('均势：四席都按机器规则代打，胜率都在 21% 到 29.5% 之间', () => {
   const N = 2000, win = [0, 0, 0, 0];
   for (let s = 0; s < N; s++) { const g = playAll(s + 5000), m = Math.max(...g.scores), w = g.scores.filter((x) => x === m).length; g.scores.forEach((x, i) => { if (x === m) win[i] += 1 / w / N; }); }
-  console.log('  胜率：', win.map((x) => (x * 100).toFixed(1) + '%').join(' ')); for (const x of win) assert(x > 0.2 && x < 0.305);
+  console.log('  胜率：', win.map((x) => (x * 100).toFixed(1) + '%').join(' ')); for (const x of win) assert(x > 0.21 && x < 0.295);
+});
+test('主题图卡：主题图够用时整局都是，不够才掺别的；同种子可复现，每步可存取，坏主题拒绝', () => {
+  const E = D.engine;
+  for (const [k, t] of Object.entries(D.THEMES)) {
+    assert(t.ideas.every((x) => D.IDEAS.includes(x))); const own = D.CARDS.filter((c) => D.inTheme(k, c.id)).length; assert(own >= 28 && own < 80, k + own);
+    for (const rounds of [4, 8]) for (let s = 0; s < 40; s++) {
+      let g = newGame(s, 'x', 'solo', undefined, rounds, false, 'mid', k); assert.equal(g.theme, k); assert.deepEqual(g, newGame(s, 'x', 'solo', undefined, rounds, false, 'mid', k));
+      assert.equal(new Set(g.hands.flat().concat(g.deck)).size, 80); const need = 12 + 4 * rounds, used = g.hands.flat().concat(g.deck).slice(0, need); assert.equal(used.filter((c) => D.inTheme(k, c)).length, Math.min(need, own));
+      if (s < 4) { while (g.phase !== 'over') { assert.deepEqual(E.restore(JSON.parse(JSON.stringify(g))), g); g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); } assert(g.history.flatMap((h) => h.options.map((o) => o.card)).every((c) => used.includes(c))); }
+    }
+  }
+  assert.deepEqual(newGame(7, 'x', 'solo', undefined, 8, false, 'mid', ''), newGame(7, 'x')); assert.equal('theme' in newGame(7, 'x', 'solo', undefined, 8, false, 'mid', 'toString'), false);
+  for (const bad of ['', 'toString', null, 1, ['grow']]) assert.equal(E.restore(Object.assign(newGame(7), { theme: bad })), null);
+});
+test('每日一梦：两千天都凑得出题，同一天结果相同；答案在寄信人看重的一组里唯一最多，关联图不当诱饵', () => {
+  const Y = D.daily, at = [0, 0, 0, 0], day = (i) => new Date(Date.UTC(2026, 11, 31) + i * 864e5).toISOString().slice(0, 10); let seen = [], repeat = 0;
+  for (let i = -5; i < 2000; i++) {
+    const d = Y.of(day(i)); assert.equal(d.no, i + 1); assert.deepEqual(d, Y.of(day(i))); assert.deepEqual(d.letters.map((x) => x.from).sort(), [1, 2, 3]);
+    if (new Set(d.letters.flatMap((x) => x.options)).size < 12) repeat++;
+    for (const x of d.letters) {
+      const l = D.lineById[x.line], a = x.options[x.answer], n = (c) => D.cardById[c].tags[x.kind].filter((y) => l.tags[x.kind].includes(y)).length; at[x.answer]++;
+      assert(l.cards.includes(a) && !D.isLoose(a, x.line)); assert.equal(new Set(x.options).size, 4); assert.equal(x.kind, ['', 'obj', 'act', 'mood'][x.from]); assert.equal(D.ai.NAME[x.kind], D.ai.favorite(x.from));
+      x.options.forEach((c, k) => { if (k === x.answer) return; assert(n(c) < n(a) && !l.cards.includes(c) && fit(c, x.line) < fit(a, x.line)); const w = Y.reason(x, k); assert(w.answer.length > w.picked.length); });
+    }
+    if (i >= 0) { if (i % 40 === 0) seen = []; const ls = d.letters.map((x) => x.line); if (i < 40) assert(!ls.some((x) => seen.includes(x)), '头四十天不重复用句'); seen.push(...ls); }
+  }
+  assert(repeat < 40, repeat); for (const x of at) assert(x > 1300 && x < 1700, at.join());
+});
+test('每日一梦的记录：猜过不能改，刷新接着猜；连续天数断了重算，同一天和拨回日期都不重复累计；坏记录当空的', () => {
+  const Y = D.daily, all = (day, r, right) => { const d = Y.of(day); r = Y.record(JSON.parse(JSON.stringify(r)), d); for (const x of d.letters) r = Y.record(JSON.parse(JSON.stringify(Y.choose(d, r, right ? x.answer : (x.answer + 1) % 4))), d); return r; };
+  let r = all('2027-02-28', null, true); assert.deepEqual([r.run, r.days, r.right, r.picks.length], [1, 1, 3, 3]); const full = r;
+  assert.equal(Y.choose(Y.of('2027-02-28'), r, 1), r); r = all('2027-02-28', r, false); assert.deepEqual(r, full, '猜完再猜不变');
+  r = all('2027-03-01', r, false); assert.deepEqual([r.run, r.days, r.right], [2, 2, 3]); assert.equal(Y.streak(Y.of('2027-03-02'), r), 2); assert.equal(Y.streak(Y.of('2027-03-03'), r), 0);
+  let back = all('2027-02-20', r, true); assert.deepEqual([back.run, back.days, back.right, back.last], [2, 2, 3, '2027-03-01'], '日期往回拨'); r = all('2027-03-05', r, true); assert.deepEqual([r.run, r.days, r.right], [1, 3, 6]);
+  const d = Y.of('2027-03-05'), other = Y.record({ ...r, key: '旧题库' }, d); assert.deepEqual([other.picks.length, other.days], [0, 3]); let again = other; for (const k of [0, 0, 0]) again = Y.record(Y.choose(d, again, k), d); assert.deepEqual([again.picks.length, again.days, again.right], [3, 3, 6], '题库更新后重猜不重复累计');
+  for (const bad of [null, 1, 'x', [], { day: d.day, key: r.key, picks: [9] }, { ...r, last: '2027-02-31' }, { ...r, run: -1 }, { ...r, picks: [0, 0, 0, 0] }]) assert.equal(Y.record(bad, d).picks.length, 0, JSON.stringify(bad));
+  assert.equal(Y.choose(d, Y.record(null, d), 7).picks.length, 0);
 });
 test('发布：离线缓存清单与页面引用的文件、版本号逐一对应', () => {
   const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..'), read = (f) => fs.readFileSync(path.join(root, f), 'utf8');

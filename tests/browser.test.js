@@ -59,7 +59,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const count = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 
     // 可达性：可见按钮 ≥44×44、在视口内（句条可滚动）、无重叠遮挡、无横向溢出
-    const audit = async (name) => {
+    const audit = async (name, quiet) => {
       const bad = await js(`(()=>{const top=[...document.querySelectorAll('dialog[open]')].pop()||document.getElementById('app');const out=[];
         const page=!top.matches('dialog'),long=page&&document.querySelector('.stick');
         if(page&&!long&&document.documentElement.scrollHeight>innerHeight+1)out.push('纵向滚动 '+document.documentElement.scrollHeight);
@@ -72,7 +72,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const l=document.getElementById('pv-lines');if(document.getElementById('preview').open&&(l.clientHeight<(l.querySelector('.slip')?100:30)||(!l.querySelector('.slip')&&l.scrollHeight>l.clientHeight+1)))out.push('句条过矮 '+l.clientHeight);
         if(long)scrollTo(0,0);return out})()`);
       assert.equal(bad.join('；'), '', tag + ' ' + name);
-      if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, `${tag}-${name}.png`), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
+      if (shots && !quiet) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, `${tag}-${name}.png`), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
     };
 
     const net = (offline) => cdp('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -94,6 +94,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         for (const [k, t] of [['all', /全猜中/], ['none', /没有人猜中/]]) { await tap(`[data-k=${k}]`); assert.match(await js(`document.querySelector('.verdict').textContent`), t); assert.equal(await js(`document.querySelector('[data-act=ls-play]').disabled`), true); }
         await tap('[data-k=some]'); await audit('lesson-done'); await tap('[data-act=ls-out]'); assert.equal(await count('.menu.hot'), 0, '学过后不再提示');
         await tap('[data-act=lesson]'); await tap('.card[data-i="2"]'); await tap('[data-act=ls-vote]'); assert.deepEqual(await js(`[...document.querySelectorAll('.lesson .why b')].map(e=>e.textContent)`), ['你 +1', '阿灯 +4', '小潮 +3', '石头 +0']); await tap('[data-act=ls-out]');
+      }
+      { // 每日一梦：看大图、投票、揭晓，三封各刷新一次都不能重猜；猜完看成绩、分享；再进来还是成绩
+        const say = () => js(`document.querySelector('h1').textContent`), rec = () => js(`JSON.parse(localStorage.getItem('dream-mailbox-daily'))`), put = (k) => js(`(()=>{const d=new Date(),z=(n)=>String(n).padStart(2,'0'),x=Dream.daily.of(d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())).letters[${k}];return {a:x.answer,line:Dream.lineOf(x.line).text}})()`);
+        await twice('[data-act=daily]'); assert.equal(await open('preview'), false, '双击入口不应误开图');
+        for (let k = 0; k < 3; k++) {
+          const x = await put(k), no = k === 1 ? (x.a + 1) % 4 : x.a; assert.equal(await say(), `「${x.line}」`); await audit(`daily-${k}`); assert.equal(await js(`document.querySelector('.bar .main').disabled`), true); assert.equal(await js(`[...document.querySelectorAll('.card')].some(c=>/答案/.test(c.outerHTML))`), false);
+          await tap(`.card[data-i="${(no + 2) % 4}"]`); if (!k) await audit('daily-big'); await tap('[data-act=pv-close]'); assert.equal(await count('.card.picked'), 1); await tap('[data-act=clear]'); assert.equal(await count('.card.picked'), 0); await tap(`.card[data-i="${no}"]`); await twice('#pv-send');
+          assert.match(await say(), k === 1 ? /没猜中，答案是/ : /猜中了，就是/); assert.equal((await rec()).picks.length, k + 1); await audit(`daily-open-${k}`); assert.doesNotMatch(await page(), /undefined|NaN|「」/); await tap('.card'); assert.equal(await js(`document.getElementById('pv-send').hidden`), true); await tap('[data-act=pv-close]');
+          if (k < 2) { if (k) await tap('[data-act=dl-next]'); else { await reload(); await home(); assert.match(await page(), /还有 2 封没拆/); await tap('[data-act=daily]'); } }
+        }
+        await tap('[data-act=dl-next]'); assert.match(await say(), /今天猜中 2 封/); await audit('daily-over'); assert.equal(await count('.gem-list li'), 3); assert.deepEqual(await js(`[...document.querySelectorAll('.tally dd')].map(e=>e.textContent)`), ['1 天', '1 天', '2 封']);
+        await js(`Object.defineProperty(navigator,'share',{configurable:true,value:(x)=>{window.shared=x.text;return Promise.resolve()}})`); await tap('[data-act=dl-share]'); assert.match(await js('shared'), /第 \d+ 期\n✉️⬜✉️ 三封信猜中 2 封\nhttp/); await js(`delete navigator.share;Object.defineProperty(navigator,'share',{configurable:true,value:undefined});Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined})`); await tap('[data-act=dl-share]'); await audit('daily-copy'); await tap('[data-act=menu-close]');
+        await tap('[data-act=dl-out]'); assert.match(await page(), /今天猜中 2 封，明天再来/); await tap('[data-act=daily]'); assert.match(await say(), /今天猜中 2 封/); await tap('[data-act=dl-out]'); await audit('home-after');
+        // 主题图卡：选上、记住、开局生效，菜单里写明；再改回不限
+        await tap('[data-act=theme][data-n=home]'); await reload(); await home(); assert.equal(await js(`document.querySelector('[data-act=theme][aria-pressed=true]').textContent`), '家常'); await tap('[data-mode=solo]'); assert.equal(await js(`JSON.parse(localStorage.getItem('dream-mailbox-1')).theme`), 'home'); assert.equal(await js(`JSON.stringify(JSON.parse(localStorage.getItem('dream-mailbox-1')).hands)===JSON.stringify(Dream.engine.newGame(7,'x','solo',undefined,8,false,'mid','home').hands)`), true);
+        await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('menu').innerText`), /本局多发陪伴/); await audit('menu-theme'); await tap('[data-act=home]'); await audit('home-paused'); await tap('[data-act=theme][data-n=""]'); await js(`localStorage.removeItem('dream-mailbox-1')`); await reload(); await home();
       }
       await twice('[data-mode=solo]'); assert.equal(await open('preview'), false, '双击开始不应误开图');
       await audit('hand');
@@ -421,6 +437,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       for (const [w, h] of [[1363, 768], [1920, 1080]]) {
         tag = w + 'x' + h; await size(w, h); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await audit('home'); const box = (sel) => js(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom,w:r.width}})()`);
         await tap('[data-act=lesson]'); await audit('lesson'); await tap('.card[data-i="0"]'); await tap('[data-act=ls-vote]'); await audit('lesson-score'); await tap('[data-act=ls-write]'); await audit('lesson-write'); await tap('[data-act=ls-out]');
+        await tap('[data-act=daily]'); await audit('daily'); await tap('.card'); await tap('#pv-send'); await audit('daily-open'); await tap('[data-act=dl-out]');
         await tap('[data-mode=solo]'); await audit('hand'); let a = await box('.hand'), b = await box('.screen .bar'); assert(a.r <= b.l && a.w > 560, JSON.stringify([a, b])); await tap('.card'); await audit('preview'); a = await box('#pv-art'); b = await box('#pv-lines'); assert(a.r <= b.l && a.w > 560);
         await tap('.slip'); await tap('#pv-send'); await audit('confirm'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await audit('act'); await settle(); await audit('reveal'); await js('scrollTo(0,0)');
         a = await box('.reveal .hand'); b = await box('.fooled'); assert(a.r <= b.l && a.b <= h && b.b <= h, JSON.stringify([a, b])); assert.equal(await count('.wires path'), 3); await tap('.more summary'); assert(await js(`(()=>{const s=document.querySelector('.wires'),r=s.getBoundingClientRect();return Math.abs(s.viewBox.baseVal.height-r.height)<2})()`), '展开后连线错位'); await audit('reveal-open'); a = await box('.stick .main'); assert(a.b <= h && a.t > 0); await tap('[data-act=next]'); await tap('.card'); await audit('submit');
@@ -489,6 +506,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await look('home'); await tap('[data-mode=solo]'); await look('hand'); await tap('.card'); await look('preview'); await tap('.slip'); await tap('[data-act=pv-close]'); await look('drafted');
       await tap('[data-act=ask]'); await look('confirm'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await settle(); await look('reveal'); await tap('[data-act=next]'); await look('submit');
       await tap('.card'); await look('big'); await tap('#pv-send'); await look('vote'); console.log('✓ ' + tag);
+    }
+    { // 首页按高度逐档看：有没有未完的局、有没有安全区，按钮都要在屏内，不纵向滚动
+      const bad = [];
+      for (const w of [320, 390]) for (const on of [0, 1]) for (const ins of [0, 1]) {
+        await size(w, 900); await cdp('Emulation.setSafeAreaInsetsOverride', { insets: ins ? { top: 47, bottom: 34 } : {} }); await fresh(); await home(); if (on) { await tap('[data-mode=solo]'); await tap('[data-act=menu]'); await tap('[data-act=home]'); }
+        for (let h = ins ? 640 : 553; h <= 940; h += 9) { tag = [w + 'x' + h, on ? '未完局' : '', ins ? '安全区' : ''].join(' '); await size(w, h); await sleep(40); try { await audit('home', true); } catch (e) { bad.push(e.message + e.actual); } }
+      }
+      await cdp('Emulation.setSafeAreaInsetsOverride', { insets: {} }); assert.equal(bad.join('\n'), ''); console.log('✓ 首页各档高度');
     }
     { // 离线缓存：关掉服务器后重新打开也能玩；发布新版后换新，旧版缓存清掉，别的项目的缓存不动
       tag = 'offline'; await size(390, 844); await cdp('Emulation.setSafeAreaInsetsOverride', { insets: {} });

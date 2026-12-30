@@ -55,12 +55,19 @@
   // 机器水平只在不是“普通”时才记进局面，旧存档因此就是普通
   const LEVELS = ['easy', 'mid', 'hard'], levelOf = (st) => st.level || 'mid', extra = (l) => (l === 'easy' || l === 'hard' ? { level: l } : {});
 
-  function newGame(seed, gameId, mode, names, rounds, team, level) {
-    seed = seed >>> 0;
-    const r = shuffle(D.CARDS.map((c) => c.id), seed); if (!isMode(mode)) mode = 'solo';
-    return Object.assign(mode !== 'solo' ? { names: cleanNames(names, PEOPLE[mode]) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), {
+  // 选了主题：本局用得到的那几张里先放主题图，不够再掺别的，然后打散。同种子同主题结果一致
+  function stack(seed, theme, rounds) {
+    const r = shuffle(D.CARDS.map((c) => c.id), seed); if (!theme) return r;
+    const need = SEATS.length * (HAND + rounds - 1), own = r.list.filter((c) => D.inTheme(theme, c)), all = own.concat(r.list.filter((c) => !own.includes(c)));
+    const top = shuffle(all.slice(0, need), r.rng); return { list: top.list.concat(all.slice(need)), rng: top.rng };
+  }
+
+  function newGame(seed, gameId, mode, names, rounds, team, level, theme) {
+    seed = seed >>> 0; rounds = D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS; theme = D.isTheme(theme) ? theme : null;
+    const r = stack(seed, theme, rounds); if (!isMode(mode)) mode = 'solo';
+    return Object.assign(mode !== 'solo' ? { names: cleanNames(names, PEOPLE[mode]) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), theme ? { theme } : {}, {
       gameId: gameId || 'g' + seed.toString(36), seed, mode, rng: r.rng,
-      round: 1, rounds: D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
+      round: 1, rounds, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
       drafts: EMPTY(), line: null, subs: EMPTY(), // subs[席位] = 图号
       order: null,       // order[牌面编号] = 作者席位，揭晓前只有裁判知道
@@ -248,7 +255,7 @@
       const ids = D.CARDS.slice(0, size).map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
       need(typeof x.gameId === 'string' && isMode(x.mode) && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
       need(x.team === undefined || (x.team === true && x.mode === 'duo')); const kind = kindOf(x);
-      need(x.level === undefined || x.level === 'easy' || x.level === 'hard');
+      need(x.level === undefined || x.level === 'easy' || x.level === 'hard'); need(x.theme === undefined || D.isTheme(x.theme));
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
       const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
       need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));
