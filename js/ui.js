@@ -35,6 +35,21 @@
     } catch (e) { canSave = false; return null; }
   }
 
+  /* 剪贴簿：盖过“最妙”章的图和句，跨局保留，只存在本机。坏条目直接略过。 */
+  const ALBUM = 'dream-mailbox-album', ALBUM_MAX = 60;
+  function album() {
+    try {
+      return JSON.parse(localStorage.getItem(ALBUM)).filter((x) => x && D.cardById[x.card] && D.lineOf(x.line)).slice(0, ALBUM_MAX)
+        .map((x) => ({ card: x.card, line: x.line, day: /^\d{4}-\d\d-\d\d$/.test(x.day) ? x.day : '' }));
+    } catch (e) { return []; }
+  }
+  function putAlbum(l) { try { localStorage.setItem(ALBUM, JSON.stringify(l.slice(0, ALBUM_MAX))); } catch (e) { /* 存不进去就只在本局回看 */ } }
+  function clip(h) { // 新的排前面，同图同句只留一张
+    if (h.gem === undefined) return;
+    const d = new Date(), two = (n) => String(n).padStart(2, '0'), x = { card: h.options[h.gem].card, line: h.line, day: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` };
+    putAlbum([x].concat(album().filter((o) => o.card !== x.card || o.line !== x.line)));
+  }
+
   const stamp = (id, alt) => `<span class="stamp">${D.drawCard(id, alt)}</span>`;
 
   const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), text = (id) => esc(D.lineOf(id).text); // 自写句可能含特殊字符
@@ -134,7 +149,7 @@
   function renderHome() {
     const on = paused && paused.phase !== 'over' ? paused : null;
     app.innerHTML = `<section class="screen home${on ? ' paused' : ''}">
-      <div><h1>梦境投稿箱</h1><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
+      <div class="head"><h1>梦境投稿箱</h1>${album().length ? `<button class="link" data-act="album">剪贴簿</button>` : ''}<p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
       <div class="fan" aria-hidden="true">${stamp('c31', false)}${stamp('c18', false)}</div>
       <div>${RULES}
       <p class="note" style="margin-top:8px">四席共 ${D.ROUNDS} 轮，每人出题两次。空位由机器补上。${canSave ? '' : '<b class="warn">浏览器不让保存，本局无法续玩。</b>'}</p>
@@ -212,15 +227,16 @@
       <svg class="wires" aria-hidden="true"></svg></section>`;
     drawWires(moved);
   }
-  // 双人局揭晓后的聊天引子和“最妙”章
+  // 揭晓后盖“最妙”章；双人局另有聊天引子
   function talk(h) {
-    if (game.mode !== 'duo') return '';
+    const gems = (note) => `<p class="note">${note}</p>
+      <div class="gems" role="group" aria-label="最妙的一张">${h.options.map((o, i) => `<button class="thumb" data-act="gem" data-i="${i}" aria-pressed="${h.gem === i}" aria-label="${i + 1} 号最妙">${stamp(o.card, false)}<span class="no">${i + 1}</span>${h.gem === i ? '<span class="seal">妙</span>' : ''}</button>`).join('')}</div>`;
+    if (game.mode !== 'duo') return `<h2>哪张最妙</h2>${gems('答案也好，诱饵也好，喜欢哪张就盖个章，收进首页的剪贴簿。不计分。')}`;
     const [a, b] = [0, 2], name = (i) => seats()[i].name, right = (i) => h.options[h.votes[i]].author === h.speaker;
     const ask = h.speaker === a || h.speaker === b
       ? ((o) => `${name(h.speaker)}，配这句话时你想到了什么？${name(o)}，${right(o) ? '你是怎么认出来的？' : `${h.votes[o] + 1} 号哪里像${name(h.speaker)}会选的？`}`)(h.speaker === a ? b : a)
       : h.votes[a] === h.votes[b] ? `两位都投了 ${h.votes[a] + 1} 号。你们看到的是同一个地方吗？` : `${name(a)}投 ${h.votes[a] + 1} 号，${name(b)}投 ${h.votes[b] + 1} 号。各自说说看到了什么。`;
-    return `<h2>聊两句</h2><p class="ask-each">${ask}</p><p class="note">商量一下，给联想最妙的一张盖个章。不计分，终局时能回看。</p>
-      <div class="gems" role="group" aria-label="最妙的一张">${h.options.map((o, i) => `<button class="thumb" data-act="gem" data-i="${i}" aria-pressed="${h.gem === i}" aria-label="${i + 1} 号最妙">${stamp(o.card, false)}<span class="no">${i + 1}</span>${h.gem === i ? '<span class="seal">妙</span>' : ''}</button>`).join('')}</div>`;
+    return `<h2>聊两句</h2><p class="ask-each">${ask}</p>${gems('商量一下，给联想最妙的一张盖个章，收进首页的剪贴簿。不计分。')}`;
   }
   // 从座位连到所投的图。上排直接相连，下排从两列之间的空隙走，不压住画面。
   function drawWires(animate) {
@@ -258,8 +274,8 @@
     preview.classList.toggle('plain', !compose);
     $('pv-title').textContent = numbered ? `${shown + 1} 号，共 ${cards.length} 张` : `第 ${shown + 1} 张，共 ${cards.length} 张`;
     $('pv-art').innerHTML = stamp(id);
-    $('pv-lines').innerHTML = compose ? (v.mode === 'duo' ? `<label class="own"><span>自己写一句，只有你们懂的也行</span><input id="pv-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字"></label>` : '') + D.linesFor(id).map((l) => `<button class="slip" data-act="line" data-line="${l.id}"${used.includes(l.id) ? ' disabled' : ''}><i aria-hidden="true">✓</i><span>${l.text}</span>${used.includes(l.id) ? '<small>本局用过</small>' : ''}</button>`).join('') : `<p class="pv-q">「${phrase(v.publicLine)}」</p>`;
-    if (compose) { $('pv-lines').setAttribute('role', 'group'); $('pv-lines').setAttribute('aria-label', v.mode === 'duo' ? '自己写一句，或从六句里选' : '六句候选，选一句'); } else { $('pv-lines').removeAttribute('role'); $('pv-lines').removeAttribute('aria-label'); }
+    $('pv-lines').innerHTML = compose ? `<label class="own"><span>自己写一句${v.mode === 'duo' ? '，只有你们懂的也行' : ''}</span><input id="pv-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字" aria-describedby="pv-read"><small id="pv-read" role="status"></small></label>` + D.linesFor(id).map((l) => `<button class="slip" data-act="line" data-line="${l.id}"${used.includes(l.id) ? ' disabled' : ''}><i aria-hidden="true">✓</i><span>${l.text}</span>${used.includes(l.id) ? '<small>本局用过</small>' : ''}</button>`).join('') : `<p class="pv-q">「${phrase(v.publicLine)}」</p>`;
+    if (compose) { $('pv-lines').setAttribute('role', 'group'); $('pv-lines').setAttribute('aria-label', '自己写一句，或从六句里选'); } else { $('pv-lines').removeAttribute('role'); $('pv-lines').removeAttribute('aria-label'); }
     $('pv-lines').scrollTop = 0;
     // 交图、投票、回看时，大图下方放四张小图对照，点哪张看哪张
     $('pv-strip').innerHTML = compose ? '' : cards.map((c, i) => `<button class="thumb" data-act="pv-go" data-i="${i}" aria-label="看${numbered ? `${i + 1} 号` : `第 ${i + 1} 张`}"${i === shown ? ' aria-current="true"' : ''}>${stamp(c, false)}${numbered ? `<span class="no">${i + 1}</span>` : ''}</button>`).join('');
@@ -267,7 +283,15 @@
     for (const b of preview.querySelectorAll('.icon')) b.disabled = cards.length < 2;
     $('pv-send').hidden = !v.canAct;
     if ($('pv-own') && v.draft && v.draft.card === id && v.draft.line.startsWith('w:')) $('pv-own').value = v.draft.line.slice(2);
-    markLines();
+    readOwn(); markLines();
+  }
+  // 自写句下方的提示：机器认得哪些词，哪些和这张图沾边。只有出题人看得到
+  function readOwn() {
+    const box = $('pv-own'); if (!box) return;
+    const duo = game.mode === 'duo', t = D.cleanLine(box.value), l = t && D.lineOf('w:' + t), known = l ? [...l.tags.obj, ...l.tags.act, ...l.tags.mood] : [], near = l ? X.touches(view().hand[shown], l) : [];
+    $('pv-read').textContent = !t ? (duo ? '机器只认得常见的词，认不出就乱猜。' : '至少写一个机器认得、和图沾边的词，如“灯”“回家”。')
+      : near.length ? `机器认得${list(known)}，其中${list(near)}和图沾边。${near.length > 2 ? '沾得多，机器容易猜中。' : ''}`
+        : known.length ? `机器认得${list(known)}，和这张图不沾边。${duo ? '' : '再加个词。'}` : `机器一个词也没认出来。${duo ? '它会乱猜。' : '再加个词。'}`;
   }
   function markLines() {
     const v = view(), d = v.draft, b = $('pv-send');
@@ -275,7 +299,7 @@
       const here = d && d.card === v.hand[shown];
       for (const s of $('pv-lines').querySelectorAll('.slip')) s.setAttribute('aria-pressed', String(!!here && d.line === s.dataset.line));
       const own = $('pv-own'); if (own) own.parentNode.classList.toggle('on', !!here && d.line.startsWith('w:'));
-      b.disabled = !here; b.textContent = here ? COPY.compose.pick() : own ? '先写或选一句' : '先选一句';
+      b.disabled = !here; b.textContent = here ? COPY.compose.pick() : '先写或选一句';
     } else if (v.canAct) {
       const mine = v.phase === 'vote' && v.options[shown].mine;
       b.disabled = mine; b.textContent = mine ? '这是你的图' : COPY[v.phase].pick(shown);
@@ -306,6 +330,15 @@
       me = game.mode === 'duo' ? null : 0; advance();
     },
     demo() { sheet('示范一轮', demo(), '<button class="btn main" data-act="menu-close">知道了</button>'); },
+    album() {
+      const l = album();
+      sheet('剪贴簿', l.length ? `<p>你盖过“最妙”章的图和句，只存在这台手机上，最多留 ${ALBUM_MAX} 张。</p><ul class="gem-list">${l.map((x, i) => `<li>${stamp(x.card)}<span><small>${x.day.replace(/-/g, '.')}</small><b>「${text(x.line)}」</b></span><button class="link" data-act="album-del" data-i="${i}">撕下</button></li>`).join('')}</ul>` : '<p>还是空的。揭晓后给喜欢的一张盖章，下一轮就能在这里看到。</p>', '<button class="btn main" data-act="menu-close">合上</button>');
+      menuBox.scrollTop = 0;
+    },
+    'album-del'(b) { // 先问一次，再点才撕
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '确定撕？'; return; }
+      const l = album(); l.splice(Number(b.dataset.i), 1); putAlbum(l); menuBox.close(); render(); acts.album();
+    },
     gem(b) { if (send('gem', { no: Number(b.dataset.i) })) { render(); app.querySelectorAll('.gems .thumb')[b.dataset.i].focus({ preventScroll: true }); } },
     take() { me = turn(); guard(); render(true); },
     menu() {
@@ -345,7 +378,7 @@
       advance();
     },
     'open-votes'() { advance(true); },
-    next() { if (send('next')) { me = game.mode === 'duo' ? null : 0; advance(); } },
+    next() { const h = view().history[game.round - 1]; if (send('next')) { clip(h); me = game.mode === 'duo' ? null : 0; advance(); } },
     again() { start(game.seed, game.mode, game.names); },
     new() { start(randomSeed(), game.mode, game.names); }
   };
@@ -364,8 +397,8 @@
   const write = (e) => {
     if (e.target.id !== 'pv-own' || e.isComposing) return;
     const t = D.cleanLine(e.target.value), card = view().hand[shown], d = view().draft;
-    if (t) { if (!send('draft', { card, line: 'w:' + t })) { send('clear'); toast('这句本局用过了，换一句'); } } else if (d && d.card === card && d.line.startsWith('w:')) send('clear');
-    markLines();
+    if (t && X.fits(game.mode, card, 'w:' + t)) { if (!send('draft', { card, line: 'w:' + t })) { send('clear'); toast('这句本局用过了，换一句'); } } else if (d && d.card === card && d.line.startsWith('w:')) send('clear');
+    readOwn(); markLines();
   };
   preview.addEventListener('input', write);
   preview.addEventListener('compositionend', write);

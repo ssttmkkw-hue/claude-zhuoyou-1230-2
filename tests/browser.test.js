@@ -40,7 +40,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const js = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression + '\n' + r.exceptionDetails.exception.description); return r.result.value; };
     for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cdp(d + '.enable');
 
-    const at = (sel) => js(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    const at = (sel) => js(`(async()=>{await Promise.all(document.getAnimations().filter(a=>a.animationName==='up').map(a=>a.finished.catch(()=>{})));const e=document.querySelector(${JSON.stringify(sel)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     const touch = async (p) => { await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
     const tap = async (sel) => { await touch(await at(sel)); await sleep(400); };
     const twice = async (sel) => { const p = await at(sel); await touch(p); await sleep(60); await touch(p); await sleep(400); };
@@ -99,8 +99,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const swipe = async (dx, dy) => { const p = await at('#pv-art'); await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); for (const k of [0.5, 1]) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x + dx * k, y: p.y + dy * k }] }); await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(100); return (await js(`document.getElementById('pv-title').textContent`)).match(/\d/)[0]; };
       assert.deepEqual([await swipe(-90, 5), await swipe(90, 5), await swipe(20, 0), await swipe(30, 90)], ['4', '3', '3', '3']);
       await tap('.slip:last-child'); assert.equal(await js(`document.getElementById('pv-send').disabled`), true, '再点一次取消');
-      await tap('.slip:nth-child(2)');
-      const text = await js(`document.querySelector('.slip:nth-child(2) span').textContent`);
+      { // 单人局自写句：认不出或不沾边都不能投，沾边才行；清空后草稿也撤掉
+        const type = async (t) => { await js(`document.getElementById('pv-own').value='';document.getElementById('pv-own').dispatchEvent(new Event('input',{bubbles:true}))`); await tap('#pv-own'); await cdp('Input.insertText', { text: t }); await sleep(80); return [await js(`document.getElementById('pv-send').disabled`), await js(`document.getElementById('pv-read').textContent`)]; };
+        const tags = await js(`(()=>{const g=JSON.parse(localStorage.getItem('dream-mailbox-1')),t=Dream.cardById[g.hands[0][2]].tags;return t.obj.concat(t.act,t.mood)})()`), far = ['雪', '猫', '床', '瓶子'].find((x) => !tags.includes(x[0])), near = tags[0];
+        let a = await type('星期二'); assert.equal(a[0], true); assert.match(a[1], /一个词也没认出/); a = await type(far); assert.equal(a[0], true); assert.match(a[1], /不沾边/);
+        a = await type('一直记着' + near); assert.equal(a[0], false, near); assert.match(a[1], /和图沾边。$/); a = await type(tags.slice(0, 3).join('')); assert.match(a[1], /容易猜中/, tags.join()); a = await type('一直记着' + near); await audit('own-solo'); await tap('[data-act=pv-next]'); await tap('[data-act=pv-prev]'); assert.equal(await js(`document.getElementById('pv-own').value`), '一直记着' + near);
+        a = await type(' '); assert.equal(a[0], true); await tap('[data-act=pv-close]'); assert.equal(await count('.card.picked'), 0); await tap('.card[data-i="2"]');
+      }
+      await tap('.slip:nth-of-type(2)');
+      const text = await js(`document.querySelector('.slip:nth-of-type(2) span').textContent`);
       await tap('[data-act=pv-next]'); assert.equal(await js(`document.getElementById('pv-send').disabled`), true, '翻到别的图时不能直接投');
       await key('Escape', 27); assert.equal(await open('preview'), false);
       assert.equal(await js(`document.querySelectorAll('.card.picked').length`), 1);
@@ -115,7 +122,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await tap('[data-act=resume]'); assert.equal(await count('.card.picked'), 1);
       await tap('[data-act=clear]'); assert.equal(await js(`document.querySelector('[data-act=ask].main').disabled`), true);
       assert.equal(await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label')).join()`), hand, '取消后手牌不变');
-      await tap('.card[data-i="0"]'); await tap('.slip:nth-child(1)');
+      await tap('.card[data-i="0"]'); await tap('.slip:nth-of-type(1)');
       await twice('#pv-send'); assert.equal(await open('confirm'), true, '双击投稿停在确认层');
       assert.equal(await js(`!!document.querySelector('[data-act=open-votes]')`), false);
       await audit('confirm');
@@ -168,7 +175,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           // 用过的句子只能看不能选
           const used = await js(`JSON.parse(localStorage.getItem('dream-mailbox-1')).history.map(h=>Dream.lineById[h.line].text)`); await tap('.card');
           for (let i = 0; i < 4; i++) { assert(await js(`[...document.querySelectorAll('.slip')].every(e=>e.disabled===${JSON.stringify(used)}.includes(e.querySelector('span').textContent))`)); await tap('[data-act=pv-next]'); }
-          await quick('.slip:not(:disabled)', '#pv-send', '#confirm [data-act=lock]'); await sealed();
+          { // 这次用自写句走完一轮
+            const word = await js(`(()=>{const g=JSON.parse(localStorage.getItem('dream-mailbox-1'));return Dream.cardById[g.hands[0][0]].tags.obj[0]})()`); await tap('#pv-own'); await cdp('Input.insertText', { text: '它还记得' + word }); await sleep(80); await quick('#pv-send', '#confirm [data-act=lock]'); assert((await page()).includes('它还记得' + word));
+          } await sealed();
           await tap('[data-act=open-votes]'); await sleep(1500); await checkReveal(0); continue;
         }
         assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已交/g).length, 2, '机器已先暗交');
@@ -197,11 +206,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if (r === 3) { const a = await page(); await reload(); assert.equal(await page(), a, '揭晓后刷新不重复计分'); }
         assert.match(await js(`document.querySelectorAll('.card')[${pick - 1}].getAttribute('aria-label')`), /得票：你/);
       }
-      await twice('[data-act=next]'); assert.equal(await count('details'), 8);
+      await tap('.gems [data-i="1"]'); await tap('.gems [data-i="0"]'); assert.equal(await count('.gems [aria-pressed=true]'), 1);
+      await twice('[data-act=next]'); assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 1);
       { const a = await page(); await reload(); assert.equal(await page(), a, '总分页可刷新回看'); }
       assert.deepEqual((await js(`[...document.querySelectorAll('.rank strong')].map(e=>parseInt(e.textContent))`)), totals.slice().sort((a, b) => b - a));
       await tap('summary'); await audit('over');
-      await tap('[data-act=again]');
+      { // 剪贴簿：盖章的跨局留下，坏条目略过，撕下要点两次
+        await tap('[data-act=menu]'); await tap('[data-act=home]'); await audit('home-album'); await tap('[data-act=album]'); assert.equal(await count('#mn-body .gem-list li'), 1); await tap('[data-act=menu-close]');
+        await js(`(()=>{const k='dream-mailbox-album',l=JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(l.concat([null,{card:'zz',line:'s02'},{card:'c01',line:'s16',day:'<b>'},{card:'c02',line:'w:<b>&的月亮',day:'2026-12-01'}],Array(9).fill({card:'c05',line:'s08'}))))})()`);
+        await tap('[data-act=album]'); assert.equal(await count('#mn-body .gem-list li'), 12); assert.match(await js(`document.getElementById('mn-body').textContent`), /「<b>&的月亮」/); assert.equal(await js(`document.getElementById('menu').scrollTop`), 0);
+        if (shots) fs.writeFileSync(path.join(shots, tag + '-album.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
+        await tap('[data-act=album-del]'); assert.equal(await count('#mn-body .gem-list li'), 12); await tap('[data-act=album-del]'); assert.equal(await count('#mn-body .gem-list li'), 11); await tap('[data-act=menu-close]');
+        await tap('[data-mode=solo]'); assert.equal(await labels(), hand, '同种子重开');
+      }
       assert.equal(await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label')).join()`), hand, '同牌重玩');
       assert.match(await js(`document.querySelector('.seats').textContent`), /0 分.*0 分.*0 分.*0 分/, '重开清零');
 

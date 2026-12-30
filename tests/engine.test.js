@@ -159,19 +159,19 @@ const setIoU = (a, b) => { const u = new Set([...a, ...b]).size; return u ? a.fi
 const slowFit = (c, l, w) => ['obj', 'act', 'mood'].reduce((n, k, i) => n + w[i] * setIoU(D.cardById[c].tags[k], D.lineById[l].tags[k]), 0);
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 test('贴合度：加权交并比，空并集算零，与另写的算式逐对一致', () => {
-  assert.deepEqual(TASTE.slice(1), [[5, 3, 2], [2, 5, 3], [2, 2, 6]]);
+  assert.deepEqual(TASTE.slice(1), [[5, 2, 3], [2, 5, 3], [3, 2, 5]]);
   for (const w of [[4, 3, 3], ...TASTE.slice(1)]) for (const c of D.CARDS) for (const l of D.LINES) {
     const n = fit(c.id, l.id, w); assert(Number.isInteger(n)); assert(near(n / 840, slowFit(c.id, l.id, w)));
   }
   D.cardById.tmp = { tags: { obj: [], act: ['睡'], mood: [] } }; D.lineById.tmp = { tags: { obj: [], act: ['睡'], mood: [] } };
   assert.equal(fit('tmp', 'tmp', [4, 3, 3]), 3 * 840); delete D.cardById.tmp; delete D.lineById.tmp;
 });
-test('出题：选中的图句对落在 78% 到 92% 分位，没有时取最近的，且不重复用句', () => {
+test('出题：选中的图句对落在 80% 到 94% 分位，没有时取最近的，且不重复用句', () => {
   for (let s = 0; s < 300; s++) playAll(s, (g) => {
     if (g.phase !== 'compose') return;
     const v = viewFor(g, g.speaker), used = v.history.map((h) => h.line), d = decide(v, seedFor(g, g.speaker));
     const far = (c, l) => { const o = D.CARDS.filter((x) => x.id !== c); return o.filter((x) => slowFit(x.id, l, [4, 3, 3]) < slowFit(c, l, [4, 3, 3]) - 1e-9).length / o.length; };
-    const off = (c, l) => { const q = far(c, l); return Math.max(0, 0.78 - q, q - 0.92); };
+    const off = (c, l) => { const q = far(c, l); return Math.max(0, 0.8 - q, q - 0.94); };
     assert(v.hand.includes(d.card) && D.lineById[d.line].cards.includes(d.card) && !used.includes(d.line));
     for (const c of v.hand) for (const l of D.linesFor(c)) if (!used.includes(l.id)) assert(off(c, l.id) >= off(d.card, d.line) - 1e-9);
   });
@@ -267,15 +267,20 @@ test('双人局：甲乙坐一、三席，机器不越权，误判说明不替�
   const [a, b] = g.hands[2].map((card) => choose(g, 2, { card })); for (const i of [0, 1, 3]) assert.deepEqual(viewFor(a, i), viewFor(b, i));
 });
 const { restore } = D.engine, copy = (x) => JSON.parse(JSON.stringify(x));
-test('自写句：只在双人局可用，格式不对或重复就拒绝，机器只读字面标签', () => {
-  const W = 'w:月亮替我们等外婆回家', d = newGame(3, 'x', 'duo'), s = newGame(3, 'x'), card = d.hands[0][0], put = (g, line) => act(g, A(g, 'draft', { card, line }));
-  assert(put(d, W).ok); assert.equal(put(s, W).error, 'line-mismatch');
+test('自写句：单人局至少一个词和图沾边，双人局不限；格式不对或重复就拒绝，机器只读字面标签', () => {
+  const W = 'w:月亮替我们等外婆回家', far = (n) => newGame(n).hands[0].find((c) => !D.engine.touches(c, D.lineOf(W)).length), seed = [...Array(99).keys()].find(far), d = newGame(seed, 'x', 'duo'), s = newGame(seed, 'x'), card = d.hands[0].find((c) => !D.engine.touches(c, D.lineOf(W)).length), near = D.CARDS.find((c) => c.tags.obj.includes('月')).id, put = (g, line) => act(g, A(g, 'draft', { card, line }));
+  assert(card && put(d, W).ok); assert.equal(put(s, W).error, 'line-mismatch'); assert.equal(put(s, 'w:星期二').error, 'line-mismatch');
+  { // 单人局：换上一张沾边的图就能用，整轮可走完、可存取
+    let g = { ...s, hands: s.hands.map((h, i) => h.map((c) => (c === near ? card : i === 0 && c === card ? near : c))), deck: s.deck.map((c) => (c === near ? card : c)) };
+    g = choose(g, 0, { card: near, line: W }); while (g.phase !== 'reveal') { g = D.ai.step(g, pending(g)[0]); assert.deepEqual(restore(copy(g)), g); }
+    const x = copy(g); x.line = x.history[0].line = 'w:星期二'; assert.equal(restore(x), null); assert.equal(D.ai.others(g.history[0]).length, 2);
+  }
   for (const bad of ['w:', 'w: 前空格', 'w:两  空格', 'w:换\n行', 'w:' + '长'.repeat(21), 'constructor', 7, null]) assert.equal(put(d, bad).error, 'line-mismatch', String(bad));
   assert(put(d, 'w:' + '长'.repeat(20)).ok); assert(put(d, 'w:<b>&"').ok);
   assert.deepEqual(D.lineOf(W).tags, { obj: ['月', '楼'], act: ['等', '归'], mood: ['怀念'] });
   assert.deepEqual(D.lineOf('w:星期二').tags, { obj: [], act: [], mood: [] });
   for (const text of [W, 'w:星期二']) { // 完整走一轮，每步可存取；机器动作不随出题人的暗图改变
-    let g = choose(d, 0, { card, line: text }); const alt = choose(d, 0, { card: d.hands[0][1], line: text });
+    let g = choose(d, 0, { card, line: text }); const alt = choose(d, 0, { card: d.hands[0].find((c) => c !== card), line: text });
     assert.deepEqual(decide(viewFor(g, 1), 5), decide(viewFor(alt, 1), 5));
     while (g.phase !== 'reveal') { g = D.ai.step(g, pending(g)[0]); assert.deepEqual(restore(copy(g)), g); }
     for (const i of [1, 3]) { const m = explain(g.history[0], i, 'duo'); if (m && text === 'w:星期二') assert.equal(m.why, 'blank'); }
@@ -292,7 +297,7 @@ test('称呼与“最妙”章：清掉危险字符，只留念不计分', () =>
   const a = ok(g, 'gem', { no: 1 }); assert.equal(a.history[0].gem, 1); assert.deepEqual(a.scores, g.scores); assert.deepEqual(restore(copy(a)), a);
   assert.deepEqual(ok(a, 'gem', { no: 1 }).history, g.history); assert.equal(act(g, A(g, 'gem', { no: 4 })).error, 'no-such-card'); assert.equal(act(g, A(g, 'gem', { seat: 1, no: 1 })).error, 'wrong-seat');
   const x = copy(a); x.history[0].gem = 9; assert.equal(restore(x), null);
-  let s = newGame(4); while (s.phase !== 'reveal') s = D.ai.step(s, pending(s)[0]); assert.equal(act(s, A(s, 'gem', { no: 1 })).error, 'wrong-phase');
+  let s = newGame(4); while (s.phase !== 'reveal') s = D.ai.step(s, pending(s)[0]); s = ok(s, 'gem', { no: 1 }); assert.equal(s.history[0].gem, 1); assert.deepEqual(restore(copy(s)), s); // 单人局也能盖
 });
 test('存档：两种模式每一步存取后完全相同，续玩结果不变', () => {
   for (const mode of ['solo', 'duo']) for (let s = 0; s < 60; s++) {

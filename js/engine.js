@@ -81,6 +81,14 @@
     return { outcome, hits, rows };
   }
 
+  /* 这句话能不能配这张图。题库句看关联；自写句在双人局随便写，单人局至少一个词要和图沾边，
+     否则三个机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
+  const touches = (card, line) => ['obj', 'act', 'mood'].flatMap((k) => line.tags[k].filter((x) => D.cardById[card].tags[k].includes(x)));
+  function fits(mode, card, id) {
+    const l = D.lineOf(id);
+    return !!l && (l.cards ? l.cards.includes(card) : mode === 'duo' || touches(card, l).length > 0);
+  }
+
   // 每个动作携带局号与动作序号：旧回调、连点和跨局点击一律拒绝，且不改动局面
   function act(st, a) {
     const no = (error) => ({ ok: false, state: st, error });
@@ -98,9 +106,9 @@
       return done({ phase: 'compose', round: st.round + 1, speaker, deck, hands, drafts: EMPTY(), line: null, subs: EMPTY(), order: null, votes: EMPTY() });
     }
 
-    // 双人局揭晓后给一张图盖“最妙”章，再点一次撤掉。只留念，不计分
+    // 揭晓后给一张图盖“最妙”章，再点一次撤掉。只留念，不计分
     if (a.type === 'gem') {
-      if (st.phase !== 'reveal' || st.mode !== 'duo') return no('wrong-phase');
+      if (st.phase !== 'reveal') return no('wrong-phase');
       if (!SEATS[a.seat] || seatsOf(st.mode)[a.seat].kind !== 'human') return no('wrong-seat');
       if (![0, 1, 2, 3].includes(a.no)) return no('no-such-card');
       const h = Object.assign({}, st.history[st.round - 1]);
@@ -120,8 +128,7 @@
         }
         if (!st.hands[a.seat].includes(a.card)) return no('not-in-hand');
         if (st.phase === 'submit') return done({ drafts: put(st.drafts, { card: a.card }) });
-        const line = D.lineOf(a.line);
-        if (!line || (line.cards ? !line.cards.includes(a.card) : st.mode !== 'duo')) return no('line-mismatch'); // 自写句只在双人局可用
+        if (!fits(st.mode, a.card, a.line)) return no('line-mismatch');
         if (st.history.some((h) => h.line === a.line)) return no('line-used'); // 一局里每句只用一次
         return done({ drafts: put(st.drafts, { card: a.card, line: a.line }) });
       }
@@ -175,7 +182,6 @@
   function restore(x) {
     try {
       const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
-      const fits = (id, card) => { const l = D.lineOf(id); return !!l && (l.cards ? l.cards.includes(card) : x.mode === 'duo'); };
       const need = (c) => { if (!c) throw new Error('存档无效'); };
       const ids = D.CARDS.map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
       need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && x.rounds === D.ROUNDS);
@@ -188,16 +194,16 @@
       const played = x.history.slice(0, x.round - 1).flatMap((h) => h.options.map((o) => o.card));
       need(sameSet([...x.hands.flat(), ...x.deck, ...x.subs.filter((c) => c !== null), ...played], ids));
       four.forEach((i) => need(x.hands[i].length + (x.subs[i] === null ? 0 : 1) === HAND));
-      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : fits(x.line, x.subs[x.speaker]));
+      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : fits(x.mode, x.subs[x.speaker], x.line));
       need(drawn ? sameSet(x.order, four) && x.subs.every((c) => c !== null) : x.order === null && x.votes.every((v) => v === null));
       x.votes.forEach((v, i) => need(v === null ? !settled || i === x.speaker : four.includes(v) && i !== x.speaker && x.order[v] !== i));
       let total = [0, 0, 0, 0];
       const history = x.history.map((h, k) => {
-        need(h.round === k + 1 && h.speaker === k % 4 && D.lineOf(h.line) && (x.mode === 'duo' || D.lineById[h.line]) && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]));
+        need(h.round === k + 1 && h.speaker === k % 4 && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]) && fits(x.mode, h.options.find((o) => o.author === h.speaker).card, h.line));
         h.votes.forEach((v, i) => need(i === h.speaker ? v === null : four.includes(v) && h.options[v].author !== i));
         const res = score(h.speaker, h.votes.map((v) => (v === null ? null : h.options[v].author)));
         total = total.map((n, i) => n + res.rows[i].total);
-        need(h.gem === undefined || (x.mode === 'duo' && four.includes(h.gem)));
+        need(h.gem === undefined || four.includes(h.gem));
         return Object.assign({ round: h.round, speaker: h.speaker, line: h.line, votes: h.votes, scores: total, options: h.options, outcome: res.outcome, hits: res.hits, rows: res.rows }, h.gem === undefined ? {} : { gem: h.gem });
       });
       if (settled) need(JSON.stringify(history[x.round - 1].votes) === JSON.stringify(x.votes));
@@ -213,5 +219,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor };
+  D.engine = { SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
 })(typeof window !== 'undefined' ? window : globalThis);

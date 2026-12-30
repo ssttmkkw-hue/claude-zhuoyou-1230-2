@@ -35,6 +35,7 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 /* 开始页 */
 .home { justify-content: space-between; }
 .home h1 { font-size: 40px; margin-top: 8px; }
+.home .head { position: relative; } .home .head .link { position: absolute; right: 0; top: 6px; padding: 0 4px; color: var(--gold); }
 .home .lead { margin-top: 6px; color: var(--mute); }
 .home .fan { position: relative; flex: 1; min-height: 220px; display: grid; place-items: center; }
 .home .fan .stamp { position: absolute; width: min(48vw, 30vh, 220px); }
@@ -114,6 +115,7 @@ dialog::backdrop { background: #07131dcc; }
 /* 自写句、称呼 */
 .own { display: block; padding: 8px 12px 10px; margin-bottom: 7px; background: var(--paper2); color: var(--ink); border-radius: 2px; }
 .own span { display: block; font-size: 14px; }
+.own small { display: block; margin-top: 5px; font-size: 13px; line-height: 1.4; min-height: 1.4em; }
 .own.on { background: var(--gold); }
 input { width: 100%; min-height: 44px; padding: 6px 10px; border: 1.5px solid #7b8790; border-radius: 3px; background: #fff; color: var(--ink); font: 17px/1.35 var(--serif); }
 input::placeholder { color: #5f6b75; }
@@ -121,6 +123,7 @@ input::placeholder { color: #5f6b75; }
 
 /* 示范回合、最妙章 */
 .sheet { max-height: 100dvh; overflow-y: auto; }
+#mn-bar { position: sticky; bottom: 0; background: var(--night2); z-index: 1; }
 .demo, .gems { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
 .demo .stamp, .gems .stamp { padding: 4px; }
 .demo div { font-size: 13px; line-height: 1.4; text-align: center; } .demo b, .demo span { display: block; }
@@ -130,6 +133,7 @@ input::placeholder { color: #5f6b75; }
 .gems [aria-pressed=true] .stamp { background: var(--red); }
 .seal { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; background: var(--red); color: #fff; font: 700 17px/28px var(--serif); text-align: center; border-radius: 3px; transform: rotate(-8deg); }
 .gem-list { list-style: none; padding: 0; } .gem-list li { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.gem-list .link { flex: none; margin-left: auto; }
 .gem-list .stamp { flex: none; width: 64px; } .gem-list small { display: block; font-size: 13px; color: var(--mute); } .gem-list b { font-family: var(--serif); font-size: 16px; line-height: 1.35; }
 
 /* 二次确认 */
