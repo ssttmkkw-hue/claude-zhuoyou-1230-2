@@ -63,7 +63,7 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .seats span { display: block; }
 .ask { padding: 12px 0 10px; }
 .ask h1 { font-size: 21px; }
-.hand { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; max-width: min(100%, calc(100dvh - 268px)); margin: auto; }
+.hand { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; max-width: min(100%, max(220px, calc(100dvh - 268px - var(--st) - var(--sb)))); margin: auto; }
 .card { position: relative; display: block; width: 100%; }
 .card:active .stamp { background: var(--paper2); }
 .card.picked .stamp { background: var(--gold); }
@@ -85,10 +85,14 @@ dialog::backdrop { background: #07131dcc; }
 .pv-lines { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; padding: 3px 3px 8px; border-bottom: 1px solid var(--line); }
 .slip { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; margin-bottom: 7px; text-align: left; background: var(--paper); color: var(--ink); font-family: var(--serif); font-size: 17px; line-height: 1.35; border-radius: 2px; }
 .slip i { flex: none; width: 20px; height: 20px; border: 2px solid #7b8790; border-radius: 50%; font: 700 13px/16px system-ui; text-align: center; color: #0000; }
+.slip small { margin-left: auto; flex: none; font: 13px/1.3 system-ui, sans-serif; }
+.slip:disabled { background: #cfc9b8; color: #4d5359; cursor: default; }
+.slip:disabled i { visibility: hidden; }
+.pv-art { touch-action: pan-y; }
 .slip[aria-pressed=true] { background: var(--gold); }
 .slip[aria-pressed=true] i { background: var(--red); border-color: var(--red); color: #fff; }
 
-#preview.plain .pv-art { width: min(100%, calc(100dvh - 210px)); }
+#preview.plain .pv-art { width: min(100%, calc(100dvh - 210px - var(--st) - var(--sb))); }
 #preview.plain .pv-lines { border: 0; display: grid; place-items: center; }
 .pv-q { font-family: var(--serif); font-size: 21px; line-height: 1.4; text-align: center; }
 .icon:disabled { opacity: .35; }
@@ -116,6 +120,7 @@ dialog::backdrop { background: #07131dcc; }
 .reveal, .over { position: relative; }
 .reveal .seats { margin-bottom: 26px; }
 .reveal .hand { margin: 0 auto; max-width: 100%; row-gap: 22px; column-gap: 18px; }
+.reveal .no { top: 22px; }
 .votes { position: absolute; top: -7px; left: 0; right: 0; display: flex; justify-content: center; gap: 6px; }
 .votes i { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); border: 2px solid var(--c); color: var(--c); font: 700 13px/22px system-ui; text-align: center; }
 .wires { position: absolute; inset: 0; pointer-events: none; }
@@ -146,6 +151,18 @@ summary .stamp { flex: none; width: 64px; } summary small { display: block; font
 summary b { font-family: var(--serif); font-size: 16px; line-height: 1.35; }
 details ul { list-style: none; padding: 0; font-size: 14px; } details li { padding: 3px 0; }
 
+/* 高屏：草稿条展开成一张信纸，填住图卡下方的空白 */
+.mini { display: none; }
+@media (min-height: 740px) {
+  .draft { position: relative; min-height: 116px; margin-bottom: 6px; padding: 12px 14px; gap: 12px; color: var(--ink); border-radius: 3px; background: var(--paper); }
+  .draft .note, .draft .link { color: #4a5661; }
+  .draft .note { font-size: 15px; line-height: 28px; }
+  .draft .q { font-size: 20px; line-height: 28px; }
+  .mini { display: block; order: 9; flex: none; width: 72px; aspect-ratio: 1; border: 1.5px dashed #b3a37c; background: var(--paper); }
+  .mini:has(.stamp) { border: 0; }
+  .mini .stamp { padding: 4px; background: var(--red); }
+  .ask .note { margin-top: 4px; }
+}
 @media (max-height: 600px) {
   .ask { padding: 6px 0; } .ask .note { display: none; }
   .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 170px; }

@@ -66,6 +66,18 @@ test('拒绝非法出题且局面不变', () => {
   assert.equal(act(g, A(g, 'boo')).error, 'unknown-action'); assert.equal(act(g, A(g, 'next')).error, 'wrong-phase');
   assert.equal(JSON.stringify(g), snap);
 });
+test('一局里每句只用一次：重复用句被拒，任何手牌都还有句可用', () => {
+  let g = toVote(6); for (const s of [1, 2, 3]) g = voteFor(g, s, 0);
+  const used = g.line, card = D.lineById[used].cards.find((c) => !g.subs.includes(c));
+  g = { ...ok(g, 'next'), speaker: 0 }; g.hands = [[card, ...g.hands[0].slice(1)], ...g.hands.slice(1)];
+  assert.equal(act(g, A(g, 'draft', { card, line: used })).error, 'line-used');
+  ok(g, 'draft', { card, line: D.linesFor(card).find((l) => l.id !== used).id });
+  // 穷举 194580 种四张手牌：至少 13 句可选，多于前七轮用掉的 7 句
+  const at = Object.fromEntries(D.LINES.map((l, i) => [l.id, 1n << BigInt(i)])), m = D.CARDS.map((c) => D.linesFor(c.id).reduce((a, l) => a | at[l.id], 0n));
+  const bits = (x) => { let k = 0; for (; x; x &= x - 1n) k++; return k; }; let min = 99;
+  for (let a = 0; a < 48; a++) for (let b = a + 1; b < 48; b++) for (let c = b + 1; c < 48; c++) { const x = m[a] | m[b] | m[c]; if (bits(x) >= min) continue; for (let d = c + 1; d < 48; d++) min = Math.min(min, bits(x | m[d])); }
+  assert.equal(min, 13);
+});
 test('拒绝非法交图：说书人再交、他人手牌、重复交', () => {
   let g = toSubmit(17);
   assert.equal(act(g, A(g, 'draft', { card: g.hands[0][0] })).error, 'wrong-seat');

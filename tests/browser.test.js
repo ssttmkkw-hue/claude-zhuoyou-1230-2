@@ -27,7 +27,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const port = fs.readFileSync(pf, 'utf8').split('\n')[0];
     const tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page');
     const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
-    let id = 0; const wait = new Map(), problems = [], requests = [];
+    let id = 0, tag = ''; const wait = new Map(), problems = [], requests = [];
     ws.onmessage = (m) => {
       m = JSON.parse(m.data);
       if (m.id) { wait.get(m.id)(m); wait.delete(m.id); return; }
@@ -35,7 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       if (m.method === 'Runtime.consoleAPICalled' || m.method === 'Log.entryAdded') problems.push(JSON.stringify(m.params));
       if (m.method === 'Network.requestWillBeSent') requests.push(m.params.request.url);
     };
-    const cdp = (method, params = {}) => new Promise((r, j) => { wait.set(++id, (m) => (m.error ? j(new Error(method + m.error.message)) : r(m.result))); ws.send(JSON.stringify({ id, method, params })); });
+    const cdp = (method, params = {}) => new Promise((r, j) => { const late = setTimeout(() => j(new Error(tag + ' ' + method + ' 30 秒无响应')), 30000); wait.set(++id, (m) => (clearTimeout(late), m.error ? j(new Error(method + m.error.message)) : r(m.result))); ws.send(JSON.stringify({ id, method, params })); });
     const js = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression + '\n' + r.exceptionDetails.exception.description); return r.result.value; };
     for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cdp(d + '.enable');
 
@@ -47,7 +47,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const open = (d) => js(`document.getElementById('${d}').open`);
     const has = (sel) => js(`!!document.querySelector(${JSON.stringify(sel)})`);
     const count = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
-    let tag = '';
+
     // 可达性：可见按钮 ≥44×44、在视口内（句条可滚动）、无重叠遮挡、无横向溢出
     const audit = async (name) => {
       const bad = await js(`(()=>{const top=[...document.querySelectorAll('dialog[open]')].pop()||document.getElementById('app');const out=[];
@@ -93,6 +93,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await twice('.slip:last-child');
       assert.equal(await js(`document.querySelector('.slip:last-child').getAttribute('aria-pressed')`), 'true', '双击句子不应选中又取消');
       await audit('picked');
+      // 左右轻扫翻图，竖扫和短扫不翻
+      const swipe = async (dx, dy) => { const p = await at('#pv-art'); await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); for (const k of [0.5, 1]) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x + dx * k, y: p.y + dy * k }] }); await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(100); return (await js(`document.getElementById('pv-title').textContent`)).match(/\d/)[0]; };
+      assert.deepEqual([await swipe(-90, 5), await swipe(90, 5), await swipe(20, 0), await swipe(30, 90)], ['4', '3', '3', '3']);
       await tap('.slip:last-child'); assert.equal(await js(`document.getElementById('pv-send').disabled`), true, '再点一次取消');
       await tap('.slip:nth-child(2)');
       const text = await js(`document.querySelector('.slip:nth-child(2) span').textContent`);
@@ -157,7 +160,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         await twice('[data-act=next]'); assert.equal(await open('preview'), false, '双击下一轮不应误开图');
         assert.equal(await count('.card'), 4, '补满四张');
         if (r === 5) { // 第二次轮到自己出题
-          await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await sealed();
+          // 用过的句子只能看不能选
+          const used = await js(`JSON.parse(localStorage.getItem('dream-mailbox-1')).history.map(h=>Dream.lineById[h.line].text)`); await tap('.card');
+          for (let i = 0; i < 4; i++) { assert(await js(`[...document.querySelectorAll('.slip')].every(e=>e.disabled===${JSON.stringify(used)}.includes(e.querySelector('span').textContent))`)); await tap('[data-act=pv-next]'); }
+          await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await sealed();
           await tap('[data-act=open-votes]'); await sleep(1500); await checkReveal(0); continue;
         }
         assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已交/g).length, 2, '机器已先暗交');
@@ -207,14 +213,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         if (r === 1) {
           await cover('甲', '出题'); await audit('duo-cover'); await reload(); await cover('甲', '出题'); await take(); assert.equal(await open('preview'), false, '双击接手不应误开图');
           hands.a = await labels(); await audit('duo-hand');
-          await tap('.card'); await tap('.slip'); await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`); await sleep(400);
+          await tap('.card'); await tap('.slip:not(:disabled)'); await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`); await sleep(400);
           await cover('甲', '出题'); await js(`delete document.hidden`); await take(); assert.equal(await count('.card.picked'), 1, '遮屏后草稿仍在');
           await tap('[data-act=ask]'); await twice('#confirm [data-act=lock]');
           await cover('乙', '交图'); await take(); hands.b = await labels(); assert(!hands.b.split(',').some((x) => hands.a.includes(x.slice(6)) && x.length > 12), '乙看到了甲的牌');
           await play('.card'); assert.equal(await count('.card'), 4); await voteOther(); // 同一人接着投票，不必再传
         } else if (sp === 0 || sp === 2) {
           const [x, y] = sp ? ['乙', '甲'] : ['甲', '乙'];
-          await cover(x, '出题'); await take(); await tap('.card'); await tap('.slip'); await tap('#pv-send'); await twice('#confirm [data-act=lock]');
+          await cover(x, '出题'); await take(); await tap('.card'); await tap('.slip:not(:disabled)'); await tap('#pv-send'); await twice('#confirm [data-act=lock]');
           await cover(y, '交图'); await take(); await play('.card'); await voteOther();
         } else {
           await cover('甲', '交图'); await take(); await play('.card');
@@ -231,13 +237,57 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window,'localStorage',{get(){throw new Error('off')}})` });
         await net(false); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(700); await audit('home-nosave'); assert.match(await page(), /本局无法续玩/);
         await tap('[data-mode=solo]'); assert.match(await js(`document.getElementById('toast').textContent`), /本局无法续玩/); assert.equal(await count('.card'), 4);
-        await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); assert.equal(await has('[data-act=open-votes]'), true);
+        await tap('.card'); await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); assert.equal(await has('[data-act=open-votes]'), true);
         await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier });
         // 存档损坏：丢弃并回到首页
         await cdp('Page.navigate', { url: base }); await sleep(500); await js(`localStorage.setItem('dream-mailbox-1','{"gameId":"x"}')`); await cdp('Page.reload'); await sleep(700);
         assert.equal(await count('[data-mode]'), 2); assert.equal(await js(`localStorage.getItem('dream-mailbox-1')`), null);
       }
       console.log('✓ ' + tag);
+    }
+    // 以下各项与视口关系不大，只跑一遍
+    const KEY = 'dream-mailbox-1', size = (w, h) => cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    const put = async (g) => { await js(`localStorage.setItem('${KEY}',${JSON.stringify(JSON.stringify(g))})`); await cdp('Page.reload'); await sleep(600); };
+    await net(false); await size(390, 844); await cdp('Page.navigate', { url: base }); await sleep(500);
+    { // 作者泄漏：牌面不变，只对调说书人与另一席的作者身份。投票人看到的整页 HTML、四张大图、确认层必须逐字相同
+      tag = 'leak'; for (const f of ['data', 'engine', 'ai']) require('../js/' + f + '.js');
+      const D = globalThis.Dream, E = D.engine; let pairs = 0;
+      const seen = async () => {
+        const out = [await js(`document.body.innerHTML+JSON.stringify(Object.keys(window))+document.title`)];
+        for (let i = 0; i < 4; i++) { await tap(`.card[data-i="${i}"]`); out.push(await js(`document.getElementById('preview').outerHTML`)); if (!await js(`document.getElementById('pv-send').disabled`)) { await tap('#pv-send'); out.push(await js(`document.getElementById('confirm').outerHTML`)); await tap('[data-act=cf-close]'); } await tap('[data-act=pv-close]'); }
+        return out.concat(await js(`document.body.innerHTML`));
+      };
+      for (let s = 1; pairs < 6; s++) {
+        let g = E.newGame(s, 'leak'); while (g.phase !== 'vote' || g.speaker === 0) g = g.phase === 'reveal' ? E.act(g, { type: 'next', seat: 0, gameId: g.gameId, seq: g.seq }).state : D.ai.step(g, E.pending(g)[0]);
+        const x = g.speaker, y = [1, 2, 3].find((i) => i !== x && D.lineById[g.line].cards.includes(g.subs[i])); if (!y) continue;
+        const sw = (i) => (i === x ? y : i === y ? x : i), h = { ...g, order: g.order.map(sw), subs: g.subs.map((_, i) => g.subs[sw(i)]) };
+        assert(E.restore(h)); await put(g); const a = await seen(); await put(h); assert.equal(await count('.card'), 4); assert.deepEqual(await seen(), a, '作者身份影响了画面，种子 ' + s); pairs++;
+      }
+      console.log('✓ 作者泄漏：6 组对调，整页与大图逐字相同');
+    }
+    { // 两个标签页：一边走了一步，另一边停手；接回来后是最新进度
+      tag = 'tabs'; await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-mode=solo]'); await tap('.card');
+      await js(`new Promise(r=>{const f=document.createElement('iframe');f.id='two';f.src=location.href;f.onload=r;document.body.append(f)})`); await sleep(500);
+      await js(`(()=>{const d=document.getElementById('two').contentDocument;d.querySelector('.card').click();return new Promise(r=>setTimeout(()=>{d.querySelector('.slip').click();setTimeout(r,300)},500))})()`);
+      assert.match(await page(), /另一个标签页/); assert.equal(await count('dialog[open]'), 0); assert.equal(await js(`document.getElementById('pv-art').innerHTML`), '');
+      await js(`document.getElementById('two').style.display='none'`); await audit('away'); await tap('[data-act=reclaim]'); assert.equal(await count('.card.picked'), 1);
+      await tap('[data-act=clear]'); assert.match(await js(`document.getElementById('two').contentDocument.getElementById('app').textContent`), /另一个标签页/);
+      await js(`document.getElementById('two').remove()`); console.log('✓ 两个标签页不互相覆盖');
+    }
+    // 刘海安全区与其他常见可视高度：各屏逐一检查，按钮和标题都要避开安全区
+    for (const [w, h, top, bottom] of [[390, 844, 47, 34], [430, 932, 59, 34], [375, 812, 44, 34], [375, 553, 0, 0], [390, 664, 0, 0], [412, 732, 0, 0], [360, 640, 0, 0], [844, 390, 0, 21]]) {
+      tag = `safe-${w}x${h}`; await size(w, h); await cdp('Emulation.setSafeAreaInsetsOverride', { insets: { top, topMax: top, bottom, bottomMax: bottom } });
+      const wide = w > h, look = async (name) => {
+        if (!wide) await audit(name); else if (shots) fs.writeFileSync(path.join(shots, `${tag}-${name}.png`), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
+        const bad = await js(`(()=>{const t=[...document.querySelectorAll('dialog[open]')].pop()||document.getElementById('app'),o=[];if(document.documentElement.scrollWidth>innerWidth)o.push('横向滚动');
+          for(const e of t.querySelectorAll('h1,h2,.seats,.bar .btn,.icon')){if(e.closest('details')||(!t.matches('dialog')&&document.querySelector('.stick')&&!e.closest('.stick')))continue;if(${wide}&&!t.matches('dialog'))e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();if(!r.width)continue;if((${!wide}&&r.top<${top})||r.bottom>innerHeight-${wide ? 0 : bottom}+.5)o.push((e.className||e.tagName)+' '+r.top+'~'+r.bottom)}return o})()`);
+        assert.equal(bad.join('；'), '', tag + ' ' + name);
+      };
+      assert.equal(await js(`getComputedStyle(document.querySelector('.screen')).paddingTop`), 10 + top + 'px', '安全区模拟未生效');
+      await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600);
+      await look('home'); await tap('[data-mode=solo]'); await look('hand'); await tap('.card'); await look('preview'); await tap('.slip'); await tap('[data-act=pv-close]'); await look('drafted');
+      await tap('[data-act=ask]'); await look('confirm'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await sleep(1300); await look('reveal'); await tap('[data-act=next]'); await look('submit');
+      await tap('.card'); await look('big'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await look('vote'); console.log('✓ ' + tag);
     }
     assert.equal(problems.join('\n'), '', '控制台');
     assert.deepEqual(requests.filter((u) => !u.startsWith(base) && !u.startsWith('data:')), [], '站外请求');

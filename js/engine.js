@@ -102,6 +102,7 @@
         if (st.phase === 'submit') return done({ drafts: put(st.drafts, { card: a.card }) });
         const line = D.lineById[a.line];
         if (!line || !line.cards.includes(a.card)) return no('line-mismatch');
+        if (st.history.some((h) => h.line === a.line)) return no('line-used'); // 一局里每句只用一次
         return done({ drafts: put(st.drafts, { card: a.card, line: a.line }) });
       }
       case 'clear':
