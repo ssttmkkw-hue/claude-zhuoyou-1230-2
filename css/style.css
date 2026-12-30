@@ -127,14 +127,11 @@ input { width: 100%; min-height: 44px; padding: 6px 10px; border: 1.5px solid #7
 input::placeholder { color: #5f6b75; }
 .names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-top: 10px; } .names label { min-width: 0; } .names span { display: block; margin-bottom: 4px; font-size: 14px; color: var(--mute); }
 
-/* 示范回合、最妙章 */
+/* 弹层、最妙章 */
 .sheet { max-height: 100dvh; overflow-y: auto; }
 #mn-bar { position: sticky; bottom: 0; background: var(--night2); z-index: 1; }
-.demo, .gems { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
-.demo .stamp, .gems .stamp { padding: 4px; }
-.demo div { font-size: 13px; line-height: 1.4; text-align: center; } .demo b, .demo span { display: block; }
-#mn-body .q { color: var(--paper); font-family: var(--serif); font-size: 19px; }
-#mn-body .why b { color: var(--gold); margin: 0; } #mn-body .why li { padding: 2px 0; }
+.gems { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+.gems .stamp { padding: 4px; }
 .gems { margin-bottom: 12px; } .gems .thumb { opacity: 1; scroll-margin-bottom: calc(90px + var(--sb)); }
 .gems [aria-pressed=true] .stamp { background: var(--red); }
 .seal { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; background: var(--red); color: #fff; font: 700 17px/28px var(--serif); text-align: center; border-radius: 3px; transform: rotate(-8deg); }
@@ -166,12 +163,23 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .card .tag.own { background: var(--ink); }
 
 /* 揭晓 */
-.fooled { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 8px 12px; background: var(--paper); color: var(--ink); font: 700 17px/1.4 var(--serif); }
-.fooled b { flex: none; padding: 0 6px; background: var(--ink); color: var(--c); } .fooled strong { margin-left: auto; color: var(--red); font-size: 22px; line-height: 1; }
+.fooled { list-style: none; margin: 14px 0 8px; padding: 6px 12px; background: var(--paper); color: var(--ink); font: 700 17px/1.4 var(--serif); }
+.fooled li { display: flex; align-items: center; gap: 8px; padding: 4px 0; } .fooled b { flex: none; padding: 0 6px; background: var(--ink); color: var(--c); } .fooled strong { margin-left: auto; color: var(--red); font-size: 22px; line-height: 1; }
+.seats span { height: 18px; line-height: 18px; } .seats strong { color: var(--c); font-size: 18px; line-height: 1; }
+.more { margin-top: 8px; border-top: 1px solid var(--line); } .more summary b { font: 600 16px/1.4 system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+.say { display: block; margin-bottom: 16px; } .say span { display: block; margin-bottom: 6px; font-size: 15px; } .say input { scroll-margin-bottom: calc(90px + var(--sb)); }
+.said { margin: 2px 0; padding-left: 10px; border-left: 3px solid var(--gold); font: 16px/1.5 var(--serif); overflow-wrap: anywhere; }
+
+/* 教学 */
+.hot { color: var(--gold); box-shadow: inset 0 0 0 2px var(--gold); }
+.lesson .card:disabled { cursor: default; } .lesson .why b { min-width: 4.6em; display: inline-block; }
+.lesson.reveal .hand { margin-top: 10px; }
+.write .hand { flex: 1; align-items: center; margin: 0 auto; } .write .hand.n1 { grid-template-columns: minmax(0, min(100%, 36dvh)); max-width: 100%; }
+.says { padding-top: 10px; } .verdict { min-height: 4.6em; font-size: 15px; line-height: 1.5; } .verdict b { display: block; color: var(--gold); font-size: 17px; }
 .seats li.me { background: rgba(255, 255, 255, .16); border-radius: 6px 6px 0 0; }
 .reveal, .over { position: relative; }
 /* 底部按钮栏是固定的，聚焦或滚动到某项时给它让出位置 */
-.reveal .card, .reveal .thumb, .over summary, .over .gem-list .link { scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); }
+.reveal .card, .reveal .thumb, .reveal summary, .over summary, .over .gem-list .link { scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); }
 .reveal .seats { margin-bottom: 26px; }
 .reveal .hand { margin: 0 auto; max-width: 100%; row-gap: 22px; column-gap: 18px; }
 .reveal .no { top: 22px; }
@@ -233,6 +241,7 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
   .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 100px; }
   .home .fan .stamp { width: 84px; } .home ol { font-size: 14px; line-height: 1.42; } .length { margin-top: 6px; } .length.three { margin-top: 6px; }
   .home.paused ol { display: none; }
+  .write .hand.n1 { grid-template-columns: minmax(0, 30dvh); } .write .verdict { min-height: 4em; }
   .pv-art { width: min(100%, 44dvh); }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -248,3 +257,26 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
   @keyframes up { from { transform: translateY(30px); opacity: .4; } }
 }
 #mn-body .length { margin-top: 12px; } #mn-body > .link { margin-top: 4px; }
+
+/* 宽屏：图在左，提示、分数和按钮在右，少滚动。手机竖屏不受影响 */
+@media (min-width: 900px) and (min-height: 480px) {
+  .screen.home, .screen.pick, .screen.reveal, .screen.write { display: grid; max-width: 1120px; column-gap: 48px; grid-template-columns: minmax(0, 1fr) 400px; padding: 24px 32px 0; }
+  .screen.over { max-width: 720px; }
+  .screen.pick { grid-template-rows: auto auto auto 1fr; } .pick > * { grid-column: 2; }
+  .pick .hand, .pick.long .hand { grid-column: 1; grid-row: 1 / -1; max-width: min(100%, calc(100dvh - 64px)); margin: 0 auto auto; gap: 16px; }
+  .pick .ask { padding: 28px 0 20px; } .pick .ask h1 { font-size: 28px; } .pick .bar { align-self: start; } .draft { min-height: 100px; }
+  .screen.reveal { grid-template-rows: auto auto 1fr; }
+  .reveal > .ask, .reveal > .seats, .reveal > .hand { grid-column: 1; } .reveal > .ask { padding-top: 0; }
+  .reveal > .hand { align-self: start; }
+  .reveal > .ask, .reveal > .seats, .reveal > .hand { width: 100%; max-width: min(100%, max(360px, calc(100dvh - 200px))); margin-left: auto; margin-right: auto; }
+  .reveal > .side { grid-column: 2; grid-row: 1 / -1; padding-bottom: 84px; } .reveal > .stick { grid-column: 2; grid-row: 1 / -1; align-self: end; }
+  .screen.home { grid-template-rows: 1fr auto 1fr; } .home .fan { grid-column: 1; grid-row: 1 / -1; } .home .fan .stamp { width: min(24vw, 46vh, 320px); }
+  .home > .head { grid-column: 2; grid-row: 1; align-self: end; margin-bottom: 20px; } .home > :last-child { grid-column: 2; grid-row: 2; }
+  .screen.write { grid-template-rows: auto auto auto 1fr; } .write > * { grid-column: 2; } .write .hand { grid-column: 1; grid-row: 1 / -1; width: 100%; } .write .hand.n1 { grid-template-columns: minmax(0, min(100%, calc(100dvh - 64px))); } .write .bar { align-self: start; }
+  .sheet { max-width: 520px; margin: auto; border-radius: 12px; }
+  #preview { max-width: 1120px; }
+  #preview .pv { display: grid; column-gap: 40px; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: auto minmax(0, 1fr) auto auto; padding: 24px 32px 0; } .pv > * { grid-column: 2; }
+  #preview .pv-art, #preview.plain .pv-art { grid-column: 1; grid-row: 1 / -1; align-self: center; width: min(100%, calc(100dvh - 48px)); }
+  #preview.plain .pv-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+}
+@media (min-width: 1600px) and (min-height: 860px) { .screen.home, .screen.pick, .screen.reveal, .screen.write, #preview { max-width: 1360px; } }

@@ -103,7 +103,8 @@
 
   /* 这句话能不能配这张图。题库句看关联；自写句在真人各算各分的多人局随便写，单人局和合作局（team）至少一个词要和图沾边，
      否则机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
-  const touches = (card, line) => ['obj', 'act', 'mood'].flatMap((k) => line.tags[k].filter((x) => D.cardById[card].tags[k].includes(x)));
+  const KINDS = ['obj', 'act', 'mood', 'idea'];
+  const touches = (card, line) => KINDS.flatMap((k) => line.tags[k].filter((x) => D.cardById[card].tags[k].includes(x)));
   const free = (kind) => kind !== 'solo' && kind !== 'team';
   function fits(mode, card, id) {
     const l = D.lineOf(id);
@@ -126,6 +127,17 @@
     return { guess: top((h, i) => (h.rows[i].hit ? 1 : 0)), lure: top((h, i) => h.rows[i].lure) };
   }
 
+  /* 本局瞬间：骗到票最多的一张诱饵（至少两票），和只有一个人看懂的一轮。并列取先出现的，没有就是 null。 */
+  function moments(history) {
+    let decoy = null, only = null;
+    for (const h of history) {
+      h.rows.forEach((r, i) => { if (r.lure >= 2 && (!decoy || r.lure > decoy.n)) decoy = { round: h.round, seat: i, n: r.lure, card: h.options.find((o) => o.author === i).card, line: h.line }; });
+      if (h.hits === 1 && !only) only = { round: h.round, speaker: h.speaker, seat: h.rows.findIndex((r) => r.hit), card: h.options.find((o) => o.author === h.speaker).card, line: h.line };
+    }
+    return { decoy, only };
+  }
+
+  const SAY_MAX = 30, sayable = (x) => typeof x === 'string' && x === D.cleanLine(x) && x !== '' && Array.from(x).length <= SAY_MAX;
   // 每个动作携带局号与动作序号：旧回调、连点和跨局点击一律拒绝，且不改动局面
   function act(st, a) {
     const no = (error) => ({ ok: false, state: st, error });
@@ -150,6 +162,16 @@
       if (![0, 1, 2, 3].includes(a.no)) return no('no-such-card');
       const h = Object.assign({}, st.history[st.round - 1]);
       if (h.gem === a.no) delete h.gem; else h.gem = a.no;
+      return done({ history: st.history.slice(0, -1).concat(h) });
+    }
+
+    // 揭晓后记下这轮聊到的一句话，清空就撤掉。只留念，不计分
+    if (a.type === 'say') {
+      if (st.phase !== 'reveal') return no('wrong-phase');
+      if (!SEATS[a.seat] || seatsOf(st.mode)[a.seat].kind !== 'human') return no('wrong-seat');
+      const h = Object.assign({}, st.history[st.round - 1]), text = D.cleanLine(a.text);
+      if (!sayable(text) && text) return no('too-long');
+      if (text) h.say = text; else delete h.say;
       return done({ history: st.history.slice(0, -1).concat(h) });
     }
 
@@ -217,7 +239,7 @@
 
   /* 从存档恢复：重算能重算的一切，任何一处对不上就返回 null，不带着坏局面继续。
      唯独图句关联从宽：题库改版会换句、换标签，旧局里已经寄出的句子只要还查得到就认，不让玩家丢局。 */
-  const known = (mode, id) => { const l = D.lineOf(id); return !!l && (!!l.cards || free(mode) || ['obj', 'act', 'mood'].some((k) => l.tags[k].length > 0)); };
+  const known = (mode, id) => { const l = D.lineOf(id); return !!l && (!!l.cards || free(mode) || KINDS.some((k) => l.tags[k].length > 0)); };
   function restore(x) {
     try {
       const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
@@ -244,8 +266,8 @@
         h.votes.forEach((v, i) => need(i === h.speaker ? v === null : four.includes(v) && h.options[v].author !== i));
         const res = score(h.speaker, h.votes.map((v) => (v === null ? null : h.options[v].author)));
         total = total.map((n, i) => n + res.rows[i].total);
-        need(h.gem === undefined || four.includes(h.gem));
-        return Object.assign({ round: h.round, speaker: h.speaker, line: h.line, votes: h.votes, scores: total, options: h.options, outcome: res.outcome, hits: res.hits, rows: res.rows }, h.gem === undefined ? {} : { gem: h.gem });
+        need(h.gem === undefined || four.includes(h.gem)); need(h.say === undefined || sayable(h.say));
+        return Object.assign({ round: h.round, speaker: h.speaker, line: h.line, votes: h.votes, scores: total, options: h.options, outcome: res.outcome, hits: res.hits, rows: res.rows }, h.gem === undefined ? {} : { gem: h.gem }, h.say === undefined ? {} : { say: h.say });
       });
       if (settled) need(JSON.stringify(history[x.round - 1].votes) === JSON.stringify(x.votes));
       need(total.every((n, i) => n === x.scores[i]));
@@ -260,5 +282,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { bond, honours, free, isMode, PEOPLE, nextHuman, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
+  D.engine = { bond, honours, moments, SAY_MAX, free, isMode, PEOPLE, nextHuman, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
 })(typeof window !== 'undefined' ? window : globalThis);

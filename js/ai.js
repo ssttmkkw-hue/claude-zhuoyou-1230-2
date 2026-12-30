@@ -1,24 +1,24 @@
 /* 机器席位：只收席位视图和一个随机种子，不接触裁判局面。
-   贴合度 = 物件、动作、气氛三组标签的交并比加权和。出题看公开图库里的分位，交图和投票看各席偏好。 */
+   贴合度 = 物件、动作、气氛、寓意四组标签的交并比加权和。出题看公开图库里的分位，交图和投票看各席偏好。 */
 (function (root) {
   'use strict';
   const D = root.Dream, X = D.engine;
-  const KINDS = ['obj', 'act', 'mood'], NAME = { obj: '物件', act: '动作', mood: '气氛' };
-  const EVEN = [4, 3, 3], BAND = [0.8, 0.94];
-  // 按席位：权重依次对应物件、动作、气氛。阿灯几乎不看气氛，石头少看动作，两人才不会总投同一张。真人席不用偏好（双人局的第三席也是真人）。
-  const TASTE = [null, [9, 8, 1], [2, 5, 3], [7, 4, 8]];
-  /* 机器水平。新手只看自己最看重的一组，也不联想近义词；老手三组都顾到，只数句子里的词对上几个，不嫌图里东西多；
+  const KINDS = ['obj', 'act', 'mood', 'idea'], NAME = { obj: '物件', act: '动作', mood: '气氛', idea: '寓意' };
+  const EVEN = [4, 3, 3, 1], BAND = [0.8, 0.94];
+  // 按席位：权重依次对应物件、动作、气氛、寓意。阿灯几乎不看气氛，石头少看动作，两人才不会总投同一张。真人席不用偏好（双人局的第三席也是真人）。
+  const TASTE = [null, [9, 8, 1, 1], [2, 5, 3, 3], [7, 4, 8, 2]];
+  /* 机器水平。新手只看自己最看重的一组，也不联想近义词；老手四组都顾到，只数句子里的词对上几个，不嫌图里东西多；
      还知道机器出题从不说得太白（见 BAND），所以这轮由机器出题时，不投贴得过分的图。三档都只用公开信息，出题办法相同。权重里各席最看重的一组不变。 */
   const LEVELS = {
-    easy: { taste: [null, [1, 0, 0], [0, 1, 0], [0, 0, 1]], kin: false },
+    easy: { taste: [null, [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]], kin: false },
     mid: { taste: TASTE, kin: true },
-    hard: { taste: [null, [9, 6, 3], [6, 8, 4], [6, 4, 7]], kin: true, wide: true, wary: true }
+    hard: { taste: [null, [9, 6, 3, 1], [6, 8, 4, 3], [6, 4, 7, 2]], kin: true, wide: true, wary: true }
   };
   const levelOf = (x) => LEVELS[x || 'mid'];
   const UNIT = 840; // 1 到 8 的公倍数：每组并集不超过 8 个标签时贴合度恒为整数，同分判断不受浮点误差影响
 
   const both = (card, line, k) => D.lineOf(line).tags[k].filter((x) => D.cardById[card].tags[k].includes(x));
-  // 三组各自的加权得分，空并集算零。wide：分母只算句子里的词
+  // 四组各自的加权得分，空并集算零。wide：分母只算句子里的词
   function parts(card, line, w, wide) {
     return KINDS.map((k, i) => {
       const n = both(card, line, k).length, said = D.lineOf(line).tags[k].length, all = wide ? said : D.cardById[card].tags[k].length + said - n;
@@ -63,7 +63,7 @@
   }
 
   /* 误判说明：只用揭晓后的公开记录，按该席投票时的同一套权重重算。猜中或未投票时返回 null。
-     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；tie 同分；blank 全都对不上；wary 老手嫌答案太贴题；guess 真人，只列共同点 */
+     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；tie 同分；blank 全都对不上；wary 老手嫌答案太贴题；guess 真人，只列共同点，界面要注明是推测；old 题库更新前投的票 */
   function explain(h, seat, mode, level) {
     const no = h.votes[seat];
     if (no === null || h.options[no].author === h.speaker) return null;
@@ -72,6 +72,7 @@
     const a = parts(card, h.line, w, L.wide), b = parts(answer, h.line, w, L.wide), gap = a.map((x, i) => x - b[i]);
     const lead = gap.reduce((x, y) => x + y, 0), odd = (c) => fishy(L, mode, h.speaker, c, h.line);
     if (lead <= 0 && odd(answer) && !odd(card)) return { seat, no, why: 'wary' };
+    if (lead < 0) return { seat, no, why: 'old' }; // 旧存档：投票时的标签和现在不同，按今天的算式解释不通，就不编理由
     if (lead === 0) { const k = L.kin ? kin(card, h.line) : []; if (k.length && k.length > kin(answer, h.line).length) return { seat, no, why: 'kin', kin: k[0] }; return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank', only: level === 'easy' ? KINDS[w.indexOf(1)] : undefined }; }
     const kind = KINDS[gap.indexOf(Math.max(...gap))], shared = both(card, h.line, kind), other = both(answer, h.line, kind);
     const f = w.indexOf(Math.max(...w)); // 这台机器最看重的一组谁占上风。真正输在别的组时，界面要说清楚
