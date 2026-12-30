@@ -68,6 +68,11 @@
     putAlbum([x].concat(album().filter((o) => o.card !== x.card || o.line !== x.line)));
   }
 
+  /* 默契簿：填过称呼的人跨局对上几次，只存在本机。 */
+  const BONDS = 'dream-mailbox-bonds', B = D.bonds;
+  const bondBook = () => { try { return B.read(JSON.parse(localStorage.getItem(BONDS))); } catch (e) { return []; } };
+  function putBonds(l) { try { localStorage.setItem(BONDS, JSON.stringify(l)); } catch (e) { /* 存不进去就不跨局累计 */ } }
+
   const stamp = (id, alt) => `<span class="stamp">${D.drawCard(id, alt)}</span>`;
 
   const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), text = (id) => esc(D.lineOf(id).text); // 自写句可能含特殊字符
@@ -105,7 +110,7 @@
   // 一次确认之后：机器行动、存档，再决定下一屏给谁看
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   function advance(openVotes, fresh) { // fresh：刚投完票，揭晓要分步演
-    runAI(openVotes); save(); guard(); clearTimeout(actTimer);
+    runAI(openVotes); save(); if (game.phase === 'over' && party()) putBonds(B.log(bondBook(), game, today())); guard(); clearTimeout(actTimer);
     act = fresh && game.phase === 'reveal' && !still.matches ? 0 : null; if (act === 0) shownAt = -999;
     if (party() && turn() !== me) unload();
     render(true);
@@ -163,7 +168,7 @@
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
   const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i, game.guest)}` : '')).filter(Boolean).join('，');
-  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
+  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到。机器出的题，贴得过分的图不投；只说一个词的句子，就投这个词最显眼的图。' : ''}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
   function whyWrong(m) {
@@ -171,6 +176,7 @@
     if (m.why === 'guess') return m.shared.length ? `也许是因为 ${n}里也有${list(m.shared)}。` : crowd() ? '' : `游戏没看出 ${n}和这句话有什么关系，听听本人怎么说。`; // 真人的心思只能推测
     if (m.why === 'old') return '这一票是题库更新前投的，当时的理由没有留下来。';
     if (m.why === 'wary') return '答案太贴题了。老手觉得机器出题不会说得这么白，起了疑心，没敢投。';
+    if (m.why === 'focus') return `句子里只读得出「${m.word}」。老手挑了它最显眼的一张，也就是 ${n}。`;
     if (m.why === 'blank') return m.only ? `只看${D.ai.NAME[m.only]}，哪张都对不上，随手投的。` : '哪张都对不上这句话，随手投的。';
     if (m.why === 'tie') return `${m.only ? `只看${D.ai.NAME[m.only]}，` : ''}${n}和答案一样贴题，随手选了一张。`;
     if (m.why === 'kin') return `${n}和答案同样贴题，但句子里的「${m.kin[0]}」让人想到 ${n}里的「${m.kin[1]}」。`;
@@ -318,7 +324,7 @@
   function renderHome() {
     const on = paused && paused.phase !== 'over' ? paused : null;
     app.innerHTML = `<section class="screen home${on ? ' paused' : ''}">
-      <div class="head"><h1>梦境投稿箱</h1><div class="tools">${album().length ? '<button class="link" data-act="album">剪贴簿</button>' : ''}${soundBtn()}</div><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
+      <div class="head"><h1>梦境投稿箱</h1><div class="tools${album().length && bondBook().length ? ' all' : ''}">${album().length ? '<button class="link" data-act="album">剪贴簿</button>' : ''}${bondBook().length ? '<button class="link" data-act="bonds">默契簿</button>' : ''}${soundBtn()}</div><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
       <div class="fan"><button class="entry" data-act="daily">${stamp('c78', false)}<span class="letter"><b>每日一梦</b><span>${dailyHint()}</span></span></button><button class="entry" data-act="write">${stamp('c75', false)}<span class="letter"><b>同图异梦</b><span>${writeHint()}</span></span></button></div>
       <div>${RULES}
       <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>
@@ -486,6 +492,14 @@
       : top ? `和你最合拍的是${best.map((x) => n(x.b)).join('、')}，${all} 次机会对上了 ${top} 次。` : '这一局，你和谁都没对上。';
     return `<h2>谁懂谁</h2><p class="bond">${say}</p><ul class="why">${rows.map((x) => x.li).join('')}</ul>`;
   }
+  // 跨局的默契。这一局没计进去时，说清楚是同牌重玩还是没填称呼
+  function bondsLong() {
+    const t = seats(), H = humans(), list = bondBook(), known = H.filter((i) => B.named(t[i].name)); if (!canSave) return '';
+    if (known.length < 2) return `<p class="note">想看长期的默契，下次开局时${H.length > 2 ? '至少两位' : '两位都'}填上自己的称呼。</p>`;
+    const rows = known.flatMap((a, k) => known.slice(k + 1).map((b) => B.find(list, t[a].name, t[b].name))).filter(Boolean); if (!rows.length) return '';
+    const replay = !rows.some((p) => p.games.some((g) => g.id === game.gameId));
+    return `<h2>一直以来</h2><ul class="why long">${rows.map((p) => { const x = B.sum(p); return `<li><b>${p.a}和${p.b}</b> ${x.n > 1 ? `一起玩过 ${x.n} 局，${x.asked} 次机会对上 ${x.read} 次。${B.verdict(x)}` : '第一次记进默契簿，下次再玩接着累计。'}</li>`; }).join('')}</ul>${replay ? '<p class="note">同一副牌重玩，答案都见过了，这局没有计进去。</p>' : ''}<button class="link" data-act="bonds">翻开默契簿</button>`;
+  }
   const said = (h) => (h.say ? `<p class="said">${esc(h.say)}</p>` : '');
   // 本局瞬间：骗人最多的一张，和只有一人看懂的一轮
   function momentsHtml(v) {
@@ -503,6 +517,7 @@
       <ol class="rank">${rank.map((r) => `<li class="s${r.i}${r.n === top ? ' top' : ''}"><span>第 ${r.place} 名</span><b>${seatName(r.i)}</b><strong>${r.n} 分</strong></li>`).join('')}</ol>
       ${momentsHtml(v)}
       ${bonds(v)}
+      ${party() ? bondsLong() : ''}
       ${v.history.some((h) => h.gem !== undefined) ? `<h2>最妙的联想</h2><ul class="gem-list">${v.history.filter((h) => h.gem !== undefined).map((h) => `<li>${stamp(h.options[h.gem].card)}<span><small>第 ${h.round} 轮，${seats()[h.options[h.gem].author].name}的图</small><b>「${text(h.line)}」</b>${said(h)}<span class="ops">${posterBtn({ card: h.options[h.gem].card, line: h.line, day: today() })}</span></span></li>`).join('')}</ul>` : ''}
       <h2>本局回看</h2>
       ${v.history.map((h) => { const a = h.options.find((o) => o.author === h.speaker); return `<details><summary>${stamp(a.card)}<span><small>第 ${h.round} 轮，${seats()[h.speaker].name}出题，${h.hits} 人猜中</small><b>「${text(h.line)}」</b></span></summary>
@@ -665,6 +680,21 @@
       const l = album();
       sheet('剪贴簿', l.length ? `<p>你盖过“最妙”章的图和句，只存在这台手机上，最多留 ${ALBUM_MAX} 张。</p><ul class="gem-list">${l.map((x, i) => `<li>${stamp(x.card)}<span><small>${x.day.replace(/-/g, '.')}</small><b>「${text(x.line)}」</b><span class="ops">${posterBtn(x, true)}<button class="link" data-act="album-del" data-i="${i}">撕下</button></span></span></li>`).join('')}</ul>` : '<p>还是空的。揭晓后给喜欢的一张盖章，下一轮就能在这里看到。</p>', '<button class="btn main" data-act="menu-close">合上</button>');
       menuBox.scrollTop = 0;
+    },
+    bonds() {
+      if (menuBox.open) menuBox.close();
+      const l = bondBook(), md = (d) => d.slice(5).replace('-', '.');
+      sheet('默契簿', l.length ? `<p>按称呼记，只存在这台手机上，每对留最近 ${B.GAMES} 局。闭着眼投，大约三次能中一次。</p><ul class="bond-list">${l.map((p, i) => { const x = B.sum(p), g = p.games.slice(0, 5); return `<li><h3>${p.a}和${p.b}</h3><p>${x.n} 局，${x.asked} 次机会对上 ${x.read} 次。${B.verdict(x)}</p><p>${p.b}猜中${p.a} ${x.ab[0]}/${x.ab[1]}，${p.a}猜中${p.b} ${x.ba[0]}/${x.ba[1]}。</p><p class="note">${g.length > 1 ? `最近 ${g.length} 局` : '最近一局'}：${g.map((y, k) => `<span class="ph">${y.day ? md(y.day) + ' ' : ''}对上 ${y.ab[0] + y.ba[0]}/${y.ab[1] + y.ba[1]}${k < g.length - 1 ? '，' : ''}</span>`).join('')}</p><span class="ops">${game ? '' : `<button class="link" data-act="bond-play" data-i="${i}">两人再玩一局</button>`}<button class="link" data-act="bond-del" data-i="${i}">撕掉这页</button></span></li>`; }).join('')}</ul>` : '<p>还是空的。多人同机时填上称呼，玩完一局就会记在这里。</p>', '<button class="btn main" data-act="menu-close">合上</button>');
+      menuBox.scrollTop = 0;
+    },
+    'bond-play'(b) { // 填好两位的称呼，照常走开局表单
+      const p = bondBook()[Number(b.dataset.i)]; menuBox.close(); if (!p) return;
+      people = 'duo'; try { localStorage.setItem(PARTY, people); localStorage.setItem(NAMES, JSON.stringify([p.a, p.b].concat(names(4).filter((x) => x !== p.a && x !== p.b)).slice(0, 4))); } catch (e) { /* 记不住就自己填 */ }
+      render(); acts.start({ dataset: { mode: 'duo' } });
+    },
+    'bond-del'(b) { // 先问一次，再点才撕
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '确定撕？'; return; }
+      const l = bondBook(); l.splice(Number(b.dataset.i), 1); putBonds(l); render(); acts.bonds();
     },
     // 画成图片：先开弹层再画，画好了才给保存和分享。系统不支持分享就只给保存
     async poster(b) {

@@ -1,7 +1,7 @@
 // 运行：node tests/engine.test.js（无需安装依赖）
 'use strict';
 const assert = require('node:assert');
-require('../js/data.js'); require('../js/engine.js'); require('../js/ai.js'); require('../js/daily.js'); require('../js/write.js'); require('../js/art.js'); require('../js/poster.js');
+require('../js/data.js'); require('../js/engine.js'); require('../js/ai.js'); require('../js/bonds.js'); require('../js/daily.js'); require('../js/write.js'); require('../js/art.js'); require('../js/poster.js');
 const D = globalThis.Dream, { newGame, act, viewFor, score, pending } = D.engine;
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('✓ ' + name); };
@@ -500,6 +500,45 @@ test('颜色：每图标一两种，句子只标用得上的，用词在表内�
   for (const seat of [1, 3]) for (let s = 0; s < 20; s++) assert.equal(decide({ ...v, seat }, s).no, 0); assert.equal(decide({ ...v, level: 'hard' }, 1).no, 0);
   const h = { speaker: 0, line: W, votes: [null, 0, 1, 0], options: [{ card: 'c83', author: 2 }, { card: 'c34', author: 0 }, { card: 'c80', author: 1 }, { card: 'c62', author: 3 }] };
   for (const seat of [1, 3]) { const m = explain(h, seat, 'duo'); assert.equal(m.why, 'more'); assert.equal(m.kind, 'hue'); assert.deepEqual([m.shared, m.other, m.lead], [['红'], [], 0]); }
+});
+test('老手遇到只读得出一个词的句子：都挑这个词最显眼的一张，说明讲得出；普通、新手和多个词的句子不变；只写一个词占不到便宜', () => {
+  const E = D.engine, mk = (line, cards, seat, level = 'hard') => ({ phase: 'vote', mode: 'solo', level, seat, speaker: 0, publicLine: line, options: cards.map((card, i) => ({ card, mine: i === seat })) });
+  let focus = 0, split = 0;
+  for (const word of ['重逢', '期待', '温柔', '神秘', '红', '船']) {
+    const line = 'w:' + word, tags = D.lineOf(line).tags, k = D.KINDS.find((q) => tags[q].length), x = tags[k][0]; assert.equal(D.KINDS.reduce((n, q) => n + tags[q].length, 0), 1, word);
+    const has = D.CARDS.filter((c) => c.tags[k].includes(x)).map((c) => c.id), key = (id) => { const t = D.cardById[id].tags; return [t[k].length, D.KINDS.reduce((n, q) => n + t[q].length, 0), t[k].indexOf(x)]; }, before = (a, b) => { const p = key(a), q = key(b); for (let i = 0; i < 3; i++) if (p[i] !== q[i]) return p[i] < q[i]; return false; };
+    for (let s = 0; s < 40; s++) {
+      const cards = E.shuffle(has, s).list.slice(0, 4); if (cards.length < 4) continue; const mid = new Set();
+      for (const seat of [1, 2, 3]) {
+        const v = mk(line, cards, seat), got = cards[decide(v, s).no]; for (const c of cards) if (c !== cards[seat]) assert(!before(c, got), word);
+        mid.add(cards[decide({ ...v, level: undefined }, s + seat).no]);
+        const h = { line, speaker: 0, votes: [null, 0, 0, 0].map((n, i) => (i ? decide(mk(line, cards, i), s).no : null)), options: cards.map((card, author) => ({ card, author })) }, m = explain(h, seat, 'solo', 'hard');
+        if (m) { assert(m.why === 'focus' ? before(got, cards[0]) && m.word === x : m.why === 'tie' && !before(cards[0], got), m.why); if (m.why === 'focus') focus++; }
+      }
+      if (mid.size > 1) split++;
+    }
+  }
+  assert(focus > 100 && split > 50);
+  // 会投票的代打：全用题库句，或只写一个气氛词
+  const rate = (one) => { let w = 0; const N = 700; for (let s = 0; s < N; s++) {
+    let g = newGame(s * 13 + 3, 'x', 'solo', undefined, 8, false, 'hard', null, s % 2 === 0), k = 0;
+    while (g.phase !== 'over') { if (g.phase === 'reveal') { g = ok(g, 'next'); continue; } const i = pending(g)[0]; if (i || g.phase !== 'compose' || !one) { g = D.ai.step(g, i); continue; }
+      const p = g.hands[0].flatMap((card) => D.cardById[card].tags.mood.map((t) => ({ card, line: 'w:' + t }))).filter((q) => D.lineOf(q.line).tags.mood.length && !g.history.some((h) => h.line === q.line)); g = p.length ? choose(g, 0, p[(s + k++) % p.length]) : D.ai.step(g, 0); }
+    const m = Math.max(...g.scores); if (g.scores[0] === m) w += 1 / g.scores.filter((x) => x === m).length; } return w / N; };
+  const bank = rate(false), one = rate(true); console.log('  老手档胜率：题库句', (bank * 100).toFixed(1) + '%', '只写一个气氛词', (one * 100).toFixed(1) + '%'); assert(one < bank);
+});
+test('默契簿：逐局累计与回看记录一致，换座位也认得；同局、同牌重玩、单人局、没填称呼的不记；坏记录略过', () => {
+  const B = D.bonds, end = (seed, mode, names, id = 'g' + seed) => { let g = newGame(seed, id, mode, names); while (g.phase !== 'over') g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); return g; };
+  const g1 = end(1, 'duo', ['小明', '小红']), g2 = end(2, 'duo', ['小红', '小明']), g3 = end(3, 'quad', ['小明', '阿强', '小红', '丁']); let l = [];
+  l = B.log(l, { ...g1, phase: 'reveal' }, '2026-12-31'); assert.deepEqual(l, []);
+  for (const g of [g1, g1, g2, g3, end(1, 'duo', ['小明', '小红'], 'again')]) l = B.log(copy(l), g, '2026-12-31');
+  const E = D.engine, p = B.find(l, '小红', '小明'), s = B.sum(p); assert.equal(p, B.find(l, '小明', '小红')); assert.equal(s.n, 3); assert.equal(s.asked, 12);
+  assert.equal(s.ab[0], E.bond(g1.history, 0, 2).ab.read + E.bond(g2.history, 2, 0).ab.read + E.bond(g3.history, 0, 2).ab.read); assert.equal(s.read, [g1, g2, g3].reduce((n, g) => n + E.bond(g.history, 0, 2).read, 0));
+  assert.equal(l.length, 3); assert(!JSON.stringify(l).includes('丁'));
+  assert.deepEqual(B.log([], end(4, 'solo'), ''), []); assert.deepEqual(B.log([], end(4, 'duo', ['甲', '小红']), ''), []);
+  assert.deepEqual(B.read(copy(l)), l); for (const bad of [null, 1, 'x', {}, [null], [{ a: '小明', b: '小明', games: p.games }], [{ a: '<b>', b: '小红', games: p.games }], [{ a: '小明', b: '小红', games: [{ ...p.games[0], ab: [3, 2] }] }], [{ a: '小明', b: '小红' }]]) assert.deepEqual(B.read(bad), []);
+  let many = []; for (let i = 0; i < 60; i++) many = B.log(many, { ...g1, seed: 100 + i, gameId: 'm' + i }, ''); assert.equal(many[0].games.length, B.GAMES); assert.equal(many[0].games[0].id, 'm59');
+  assert.match(B.verdict({ asked: 4, read: 4 }), /才刚开始/); assert.match(B.verdict({ asked: 12, read: 4 }), /差不多/); assert.match(B.verdict({ asked: 10, read: 5 }), /准得多/); assert.match(B.verdict({ asked: 10, read: 9 }), /同一处/);
 });
 test('怪字符：表情、标点、外文、相似字都不会让机器出错，认不出时每张图机会均等', () => {
   const T = ['😀😀', '？？？', '<script>', '__proto__', 'constructor', 'שלום', '𠮷野家', '\u0301e', '%00', '0', '……', 'ＡＢＣ', "';--", '&amp;'];

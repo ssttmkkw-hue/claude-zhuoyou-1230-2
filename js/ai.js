@@ -44,6 +44,14 @@
     return KINDS.flatMap((k) => D.lineOf(line).tags[k]).filter((x) => !has.includes(x)).map((x) => [x, (near[x] || []).find((y) => has.includes(y))]).filter((x) => x[1]);
   }
 
+  /* 只读得出一个词的句子（只会是人自己写的）。几张图都沾边时，老手不各猜各的，都挑这个词最显眼的一张：
+     同组里别的标签越少、整张图越单纯、这个词排得越靠前，就越显眼。否则三台机器各投各的，写一个词就能稳拿“部分猜中”。沾不上边的图返回 null。 */
+  const lone = (L, line) => { if (!L.wide) return null; const t = D.lineOf(line).tags, all = KINDS.flatMap((k) => t[k].map((x) => [k, x])); return all.length === 1 ? all[0] : null; };
+  function focus(card, [k, x]) {
+    const t = D.cardById[card].tags, at = t[k].indexOf(x);
+    return at < 0 ? null : -(t[k].length * 10000 + KINDS.reduce((n, q) => n + t[q].length, 0) * 100 + at);
+  }
+
   const oneOf = (list, rnd) => list[Math.floor(X.nextRandom(rnd).value * list.length)];
   const tops = (list, f) => { const n = list.map(f), m = Math.max(...n); return list.filter((_, i) => n[i] === m); };
   const best = (list, f, rnd, then) => { const t = tops(list, f); return oneOf(then ? tops(t, then) : t, rnd); };
@@ -57,14 +65,15 @@
       for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id) && !D.isLoose(card, l.id)) pairs.push({ card, line: l.id });
       return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd);
     }
-    const L = levelOf(v.level), like = (c) => fit(c, v.publicLine, tasteOf(L, v.seat, v.guest), L.wide), then = (c) => (L.kin ? kin(c, v.publicLine).length : 0);
+    const L = levelOf(v.level), like = (c) => fit(c, v.publicLine, tasteOf(L, v.seat, v.guest), L.wide), one = lone(L, v.publicLine);
+    const then = (c) => (one && focus(c, one)) || (L.kin ? kin(c, v.publicLine).length : 0);
     if (v.phase === 'submit') return { card: best(v.hand, like, rnd, then) };
     const all = v.options.map((_, i) => i).filter((i) => !v.options[i].mine), fair = all.filter((i) => !fishy(L, v.mode, v.speaker, v.options[i].card, v.publicLine)), nos = fair.length ? fair : all;
     return { no: best(nos, (i) => like(v.options[i].card), rnd, (i) => then(v.options[i].card)) };
   }
 
   /* 误判说明：只用揭晓后的公开记录，按该席投票时的同一套权重重算。猜中或未投票时返回 null。
-     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；tie 同分；blank 全都对不上；wary 老手嫌答案太贴题；guess 真人，只列共同点，界面要注明是推测；old 题库更新前投的票 */
+     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；focus 只有一个词，老手挑它最显眼的一张；tie 同分；blank 全都对不上；wary 老手嫌答案太贴题；guess 真人，只列共同点，界面要注明是推测；old 题库更新前投的票 */
   function explain(h, seat, mode, level, guest) {
     const no = h.votes[seat];
     if (no === null || h.options[no].author === h.speaker) return null;
@@ -74,6 +83,7 @@
     const lead = gap.reduce((x, y) => x + y, 0), odd = (c) => fishy(L, mode, h.speaker, c, h.line);
     if (lead <= 0 && odd(answer) && !odd(card)) return { seat, no, why: 'wary' };
     if (lead < 0) return { seat, no, why: 'old' }; // 旧存档：投票时的标签和现在不同，按今天的算式解释不通，就不编理由
+    const one = lone(L, h.line); if (lead === 0 && one && focus(card, one) > focus(answer, one)) return { seat, no, why: 'focus', word: one[1] };
     if (lead === 0) { const k = L.kin ? kin(card, h.line) : []; if (k.length && k.length > kin(answer, h.line).length) return { seat, no, why: 'kin', kin: k[0] }; return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank', only: level === 'easy' ? KINDS[w.indexOf(1)] : undefined }; }
     const kind = KINDS[gap.indexOf(Math.max(...gap))], shared = both(card, h.line, kind), other = both(answer, h.line, kind);
     const f = w.indexOf(Math.max(...w)); // 这台机器最看重的一组谁占上风。真正输在别的组时，界面要说清楚

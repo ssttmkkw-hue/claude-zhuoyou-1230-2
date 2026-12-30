@@ -37,6 +37,7 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .home h1 { font-size: 40px; margin-top: 8px; }
 .home .head { position: relative; } .home .tools { position: absolute; right: 0; top: 6px; display: flex; } .home .tools .link { padding: 0 2px; color: var(--gold); }
 .home .lead { margin-top: 6px; color: var(--mute); }
+.home .tools.all { position: static; gap: 18px; } .home .tools.all .link { padding: 0; min-width: 0; } .home .tools.all + .lead { display: none; } /* 三个入口和标题挤不进一行，换到标题下面，顶替那句引子 */
 .home .fan { flex: 1; min-height: 200px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
 .entry { display: grid; justify-items: center; }
 .entry .stamp { width: min(100%, 24vh, 200px); }
@@ -229,6 +230,7 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 
 /* 终局 */
 .over .ask h1 { font-size: 28px; text-wrap: balance; }
+.bond-list { list-style: none; padding: 0; } .bond-list li { padding: 12px 0 4px; border-bottom: 1px solid var(--line); font-size: 15px; } .bond-list h3 { font: 700 18px/1.4 var(--serif); } .bond-list p { text-wrap: pretty; } .bond-list .ops { display: flex; gap: 18px; } .bond-list .link { scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); padding: 0; text-align: left; font-size: 14px; }
 .pairs li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); } .pairs span { flex: none; }
 .over h2 { font-size: 18px; margin: 20px 0 4px; }
 .rank { list-style: none; padding: 0; }
