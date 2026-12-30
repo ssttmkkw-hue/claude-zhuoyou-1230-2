@@ -81,6 +81,11 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .card { position: relative; display: block; width: 100%; }
 .card:active .stamp { background: var(--paper2); }
 .card.picked .stamp { background: var(--gold); }
+/* 放大镜：看着小，热区 44×44，不挡画面主体 */
+.cell { position: relative; }
+.zoom { position: absolute; right: 7px; bottom: 7px; width: 44px; height: 44px; display: grid; place-items: end; padding: 4px; }
+.zoom svg { width: 30px; height: 30px; padding: 5px; background: var(--ink); border-radius: 50%; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
+.zoom:active svg { background: var(--red); }
 .card .tag { position: absolute; left: 11px; bottom: 11px; padding: 3px 9px; background: var(--red); color: #fff; font-size: 13px; font-weight: 600; border-radius: 3px; }
 .draft { display: flex; align-items: center; min-height: 48px; padding-top: 6px; gap: 8px; }
 .draft p { flex: 1; }

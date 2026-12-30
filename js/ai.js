@@ -6,10 +6,10 @@
   const KINDS = D.KINDS, NAME = { obj: '物件', act: '动作', mood: '气氛', idea: '寓意', hue: '颜色' };
   const EVEN = [4, 3, 3, 1, 1], BAND = [0.8, 0.94];
   // 按席位：权重依次对应物件、动作、气氛、寓意、颜色。阿灯几乎不看气氛，和石头才不会总投同一张；但不能降到零，否则单人局只写气氛词就能占便宜。真人席不用偏好（双人局的第三席也是真人）。
-  const TASTE = [null, [9, 8, 1, 1, 1], [4, 7, 4, 3, 1], [7, 6, 8, 3, 2]];
-  const GUEST = [8, 8, 4, 9, 1]; // 阿远，单人局里和小潮轮着坐第三席
+  const TASTE = [null, [9, 8, 1, 1, 1], [6, 14, 11, 6, 2], [8, 7, 9, 3, 2]];
+  const GUEST = [8, 7, 5, 9, 1]; // 阿远，单人局里和小潮轮着坐第三席
   /* 机器水平。新手只看自己最看重的一组，也不联想近义词；老手样样都顾到，只数句子里的词对上几个，不嫌图里东西多；
-     还知道机器出题从不说得太白（见 BAND），所以这轮由机器出题时，不投贴得过分的图。三档都只用公开信息，出题办法相同。权重里各席最看重的一组不变。 */
+     还知道机器出题从不说得太白（见 BAND），所以这轮由机器出题时，不投贴得过分的图。三档都只用公开信息，出题的难度范围相同。权重里各席最看重的一组不变。 */
   const LEVELS = {
     easy: { guest: [0, 0, 0, 1, 0], taste: [null, [1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0]], kin: false },
     mid: { guest: GUEST, taste: TASTE, kin: true },
@@ -56,14 +56,19 @@
   const tops = (list, f) => { const n = list.map(f), m = Math.max(...n); return list.filter((_, i) => n[i] === m); };
   const best = (list, f, rnd, then) => { const t = tops(list, f); return oneOf(then ? tops(t, then) : t, rnd); };
 
+  /* 出题的脾气：几组都合格时，新手和普通挑自己最看重的一组对上得最多的，猜的人摸得清。老手样样顾到，出题也不露偏好。 */
+  const favOf = (seat, guest) => { const w = tasteOf(LEVELS.mid, seat, guest); return w.indexOf(Math.max(...w)); };
+  const leads = (card, line, f) => { const n = KINDS.map((k) => both(card, line, k).length); return n[f] > 0 && n[f] === Math.max(...n); };
+
   // 老手起疑：出题的是机器，这张图却贴题得超出机器出题的范围
   const fishy = (L, mode, speaker, card, line) => !!L.wary && X.seatsOf(mode)[speaker].kind === 'ai' && percentile(card, line) > BAND[1];
 
   function decide(v, rnd) {
-    if (v.phase === 'compose') { // 避开本局用过的句子，在超过样本 80% 到 94% 的图句对里按种子选一组；一组都没有就取最接近的
+    if (v.phase === 'compose') { // 避开本局用过的句子，在超过样本 80% 到 94% 的图句对里选；一组都没有就取最接近的。合格的里头先挑合自己脾气的，再按种子选
       const used = v.history.map((h) => h.line), pairs = [];
       for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id) && !D.isLoose(card, l.id)) pairs.push({ card, line: l.id });
-      return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd);
+      return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd,
+        v.level !== 'hard' && X.seatsOf(v.mode)[v.seat].kind === 'ai' ? (p) => Number(leads(p.card, p.line, favOf(v.seat, v.guest))) : undefined);
     }
     const L = levelOf(v.level), like = (c) => fit(c, v.publicLine, tasteOf(L, v.seat, v.guest), L.wide), one = lone(L, v.publicLine);
     const then = (c) => (one && focus(c, one)) || (L.kin ? kin(c, v.publicLine).length : 0);
@@ -121,6 +126,12 @@
     return send(send(st, 'draft', decide(X.viewFor(st, seat), seedFor(st, seat))), 'lock');
   }
 
-  const favorite = (seat, guest) => { const w = tasteOf(LEVELS.mid, seat, guest); return NAME[KINDS[w.indexOf(Math.max(...w))]]; };
-  D.ai = { NAME, TASTE, GUEST, LEVELS, fit, percentile, kin, decide, explain, explainAll, others, favorite, seedFor, step };
+  const favorite = (seat, guest) => NAME[KINDS[favOf(seat, guest)]];
+  // 揭晓后的说明：机器出题时从哪几个词想起。真人出题、老手，或这一轮没有合脾气的图句时返回 null
+  function voice(h, mode, level, guest) {
+    if (level === 'hard' || X.seatsOf(mode)[h.speaker].kind !== 'ai') return null;
+    const f = favOf(h.speaker, guest), card = h.options.find((o) => o.author === h.speaker).card;
+    return leads(card, h.line, f) ? { seat: h.speaker, kind: KINDS[f], tags: both(card, h.line, KINDS[f]) } : null;
+  }
+  D.ai = { NAME, TASTE, GUEST, LEVELS, fit, percentile, kin, decide, explain, explainAll, voice, others, favorite, seedFor, step };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -126,7 +126,7 @@
 
   const COPY = {
     compose: { pick: () => '投这一组', title: '寄出这一组吗？', note: '寄出后不能更改。其他人只会看到这句话，看不到图是哪张。', ok: '确认寄出' },
-    submit: { pick: () => '确认交这张' }, vote: { pick: (i) => `确认投给 ${i + 1} 号` } // 看过大图再点这一下就算数，不再弹确认层
+    submit: { pick: () => '确认交这张' }, vote: { pick: (i) => `确认投给 ${i + 1} 号` } // 点图只是拟选，再点这一下才算数，不另弹确认层
   };
   const OUTCOME = {
     some: (h) => `三人里有 ${h.hits} 人猜中`, all: () => '三人全猜中了', none: () => '没有人猜中'
@@ -155,6 +155,8 @@
   const MENU = '<button class="btn ghost menu" data-act="menu">菜单</button>';
   // 当前能翻看的图：手牌，或混洗后的四张
   const pool = (v) => (v.options && v.phase !== 'compose' ? v.options.map((o) => o.card) : v.hand);
+  // 图卡右下角的放大镜。交图和投票时点图就是拟选，想细看点这里；看大图不会改掉已经选好的那张
+  const zoomBtn = (i, name) => `<button class="zoom" data-act="open" data-i="${i}" aria-label="看${name}大图"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M10.5 8v5M8 10.5h5"/></svg></button>`;
   const chosen = (v) => (!v.draft ? -1 : v.phase === 'vote' ? v.draft.no : v.hand.indexOf(v.draft.card));
 
   function render(moved) {
@@ -168,7 +170,7 @@
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
   const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i, game.guest)}` : '')).filter(Boolean).join('，');
-  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到。机器出的题，贴得过分的图不投；只说一个词的句子，就投这个词最显眼的图。' : ''}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
+  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '出题不露偏好，它们别的也会顾到。机器出的题，贴得过分的图不投；只说一个词的句子，就投这个词最显眼的图。' : '出题也多半从这里想起。'}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
   function whyWrong(m) {
@@ -190,6 +192,8 @@
     const m = D.ai.explainAll(h); if (!m || !m.answer.length) return ''; // 自写句可能一个词都没认出来
     return `答案对上了${list(m.answer)}，最像的诱饵 ${m.no + 1} 号${m.decoy.length ? `${m.decoy.length < m.answer.length ? '只' : '也'}对上${list(m.decoy)}` : '一个也没对上'}。`;
   }
+  // 机器出题时从哪儿想起。说出来，玩几轮就能摸清每台机器的脾气
+  function voiceSay(h) { const x = D.ai.voice(h, game.mode, game.level, game.guest); return x ? `${seats()[x.seat].name}出题先想${D.ai.NAME[x.kind]}，这次想到的是${list(x.tags)}。` : ''; }
   function rarity(h) {
     const a = h.options.find((o) => o.author === h.speaker);
     const l = D.lineOf(h.line); if (!bots() && !l.cards) return ''; // 没有机器时，不拿标签评真人写的句子
@@ -243,10 +247,10 @@
   }
   const letterNow = () => daily.d.letters[daily.at];
   const dailyView = () => { const x = letterNow(); return { phase: 'vote', options: x.options.map((card) => ({ card, mine: false })), hand: [], draft: daily.no < 0 ? null : { no: daily.no }, canAct: !daily.open, publicLine: x.line, history: [], speaker: x.from, seat: 0 }; };
-  const dailyName = (x) => X.SEATS[x.from].name;
+  const dailyName = (x) => X.seatsOf('solo', undefined, x.guest)[x.from].name;
   function dailyWhy(x, pick) {
     const w = D.daily.reason(x, pick), n = `${pick + 1} 号`, kind = D.ai.NAME[w.kind], head = `${dailyName(x)}看重${kind}。答案对上了${list(w.answer)}，`;
-    return pick === x.answer ? `${head}另外三张都没这么贴。` : `${head}${n}${w.picked.length ? `只对上${list(w.picked)}` : '一个也没对上'}。${w.other.length ? `${n}里也有${list(w.other)}，难怪会选它，只是${dailyName(x)}没先看这个。` : ''}`;
+    return pick === x.answer ? `${head}另外三张都没这么贴。` : `${head}${n}${w.picked.length ? `只对上${list(w.picked)}` : '一个也没对上'}。${w.also ? `不过这句话配 ${n}也说得通，你没想错，只是${dailyName(x)}想的不是那张。` : w.other.length ? `${n}里也有${list(w.other)}，难怪会选它，只是${dailyName(x)}没先看这个。` : ''}`;
   }
   const dailyShare = () => `梦境投稿箱 每日一梦 第 ${daily.d.no} 期\n${D.daily.hits(daily.d, daily.r).map((x) => (x ? '✉️' : '⬜')).join('')} 三封信猜中 ${D.daily.hits(daily.d, daily.r).filter(Boolean).length} 封\n${location.origin}${location.pathname}`;
   function renderDaily() {
@@ -263,12 +267,13 @@
     const x = letterNow(), name = dailyName(x), kind = D.ai.NAME[x.kind], pick = daily.no, open = daily.open, right = pick === x.answer;
     const cards = x.options.map((id, i) => {
       const win = open && i === x.answer, on = open ? win : i === pick, mark = open ? (win ? '✓ 答案' : i === pick ? '你猜的' : '') : on ? '✓ 拟选' : '';
-      return `<button class="card${on ? ' picked' : ''}" data-act="open" data-i="${i}" aria-label="${i + 1} 号：${D.cardById[id].alt}${mark ? '，' + mark.replace('✓ ', '') : ''}">${stamp(id, false)}<span class="no">${i + 1}</span>${mark ? `<span class="tag${win || !open ? '' : ' own'}">${mark}</span>` : ''}</button>`;
+      const card = `<button class="card${on ? ' picked' : ''}" data-act="pick" data-i="${i}" aria-label="${i + 1} 号：${D.cardById[id].alt}${mark ? '，' + mark.replace('✓ ', '') : ''}">${stamp(id, false)}<span class="no">${i + 1}</span>${mark ? `<span class="tag${win || !open ? '' : ' own'}">${mark}</span>` : ''}</button>`;
+      return open ? card : `<div class="cell">${card}${zoomBtn(i, `${i + 1} 号`)}</div>`;
     }).join('');
-    app.innerHTML = !open ? `<section class="screen pick daily"><div class="ask"><h1 class="q">「${phrase(x.line)}」</h1><p class="tip">${name}看重${kind}。哪张是${name}寄的？</p><p class="note">${no}，第 ${at + 1} 封，共 3 封</p></div>
+    app.innerHTML = !open ? `<section class="screen pick daily"><div class="ask"><h1 class="q">「${phrase(x.line)}」</h1><p class="tip">${name}看重${kind}。哪张是${name}寄的？</p><p class="note">${no}，第 ${at + 1} 封，共 3 封，${['说得直白', '讲的是心情', '藏得最深'][at]}</p></div>
       <div class="hand n4">${cards}</div>
-      <div class="draft" aria-live="polite">${pick < 0 ? `<p class="note">${{ obj: '先找句子里提到的东西。', act: '先想句子里的人在做什么。', mood: '先想这句话是什么心情。' }[x.kind]}猜过不能改。</p>` : `<p class="q">猜 ${pick + 1} 号</p><button class="link" data-act="clear" aria-label="取消拟选">取消</button>`}</div>
-      <div class="bar">${out()}<button class="btn main" data-act="ask" ${pick < 0 ? 'disabled' : ''}>${pick < 0 ? '先点开一张图' : COPY.vote.pick(pick)}</button></div></section>`
+      <div class="draft" aria-live="polite">${pick < 0 ? `<p class="note">${{ obj: '先找句子里提到的东西。', act: '先想句子里的人在做什么。', mood: '先想这句话是什么心情。', idea: '几张都说得通，想想这句话背后在说什么。' }[x.kind]}猜过不能改。</p>` : `<p class="q">猜 ${pick + 1} 号</p><button class="link" data-act="clear" aria-label="取消拟选">取消</button>`}</div>
+      <div class="bar">${out()}<button class="btn main" data-act="ask" ${pick < 0 ? 'disabled' : ''}>${pick < 0 ? '先点一张图' : COPY.vote.pick(pick)}</button></div></section>`
       : `<section class="screen reveal daily"><div class="ask"><h1>${right ? `猜中了，就是 ${pick + 1} 号` : `没猜中，答案是 ${x.answer + 1} 号`}</h1><p class="q">「${phrase(x.line)}」</p></div>
       <div class="hand wide">${cards}</div>
       <div class="side"><h2>${name}怎么想的</h2><p class="why-all">${dailyWhy(x, pick)}</p></div>
@@ -385,13 +390,13 @@
     const tag = (i) => (i === on ? '<span class="tag">✓ 拟选</span>' : voting && v.options[i].mine ? '<span class="tag own">你的图</span>' : '');
     const c = COPY[v.phase];
     const chosenText = on < 0 ? '' : v.phase === 'compose' ? `「${text(v.draft.line)}」` : voting ? `投给 ${on + 1} 号` : `交第 ${on + 1} 张`;
-    const idle = voting ? '点开大图细看，再决定投给谁。' : bots() ? `${tastes()}。` : v.phase === 'compose' ? '别太直白，也别让人全都猜不到。' : '挑一张能骗到人的。';
+    const idle = voting ? (seats()[v.speaker].kind === 'ai' && X.levelOf(game) !== 'hard' ? `${who}出题，多半从${D.ai.favorite(v.speaker, game.guest)}想起。` : '拿不准就点放大镜细看。') : bots() ? `${tastes()}。` : v.phase === 'compose' ? '别太直白，也别让人全都猜不到。' : '挑一张能骗到人的。';
     const long = v.publicLine && Array.from(D.lineOf(v.publicLine).text).length > 12; // 可能折成两行，图卡让出一行
     app.innerHTML = `<section class="screen pick${long ? ' long' : ''}">${seatsHtml(v)}
       <div class="ask">${head}</div>
-      <div class="hand n${cards.length}">${cards.map((id, i) => `<button class="card${i === on ? ' picked' : ''}" data-act="open" data-i="${i}" aria-label="${label(id, i)}">${stamp(id, false)}${voting ? `<span class="no">${i + 1}</span>` : ''}${tag(i)}</button>`).join('')}</div>
+      <div class="hand n${cards.length}">${cards.map((id, i) => `<div class="cell"><button class="card${i === on ? ' picked' : ''}" data-act="${v.phase === 'compose' ? 'open' : 'pick'}" data-i="${i}" aria-label="${label(id, i)}">${stamp(id, false)}${voting ? `<span class="no">${i + 1}</span>` : ''}${tag(i)}</button>${v.phase === 'compose' ? '' : zoomBtn(i, voting ? `${i + 1} 号` : `第 ${i + 1} 张`)}</div>`).join('')}</div>
       <div class="draft" aria-live="polite"><span class="mini" aria-hidden="true">${on >= 0 ? stamp(cards[on], false) : ''}</span>${!v.canAct ? '<p class="note">先猜猜哪张会抢走你的票，再揭晓。</p>' : on >= 0 ? `<p class="q">${chosenText}</p><button class="link" data-act="clear" aria-label="取消拟选">取消</button>` : `<p class="note">${idle}</p>`}</div>
-      <div class="bar">${MENU}${v.canAct ? `<button class="btn main" data-act="ask" ${on >= 0 ? '' : 'disabled'}>${on >= 0 ? c.pick(on) : '先点开一张图'}</button>` : '<button class="btn main" data-act="open-votes">揭晓投票</button>'}</div></section>`;
+      <div class="bar">${MENU}${v.canAct ? `<button class="btn main" data-act="ask" ${on >= 0 ? '' : 'disabled'}>${on >= 0 ? c.pick(on) : v.phase === 'compose' ? '先点开一张图' : '先点一张图'}</button>` : '<button class="btn main" data-act="open-votes">揭晓投票</button>'}</div></section>`;
   }
 
   function scoreTable(h) {
@@ -427,7 +432,7 @@
     app.innerHTML = `<section class="screen reveal"><div class="ask"><h1>${OUTCOME[h.outcome](h)}</h1><p class="q">「${phrase(h.line)}」</p></div>
       ${seatsHtml(v)}
       <div class="hand wide">${h.options.map(card).join('')}</div>
-      <div class="side">${fooled(h)}<p class="note">${RULE[h.outcome]}</p>${teamHtml(h)}
+      <div class="side">${fooled(h)}<p class="note">${RULE[h.outcome]}${voiceSay(h)}</p>${teamHtml(h)}
       <details class="more"${more ? ' open' : ''}><summary><b>得分明细和投票原因</b></summary>${scoreTable(h)}<p class="note">每骗到一票，另加 1 分。</p>
       ${misses(h).length ? `<h2>为什么投错</h2><ul class="why">${misses(h).map((m) => `<li><b class="s${m.seat}">${seatName(m.seat)}</b> ${whyWrong(m)}</li>`).join('')}</ul>${misses(h).some((m) => m.why === 'guess' && m.shared.length) ? '<p class="note">写着“也许”的是游戏按图上内容的推测，不是本人的想法。</p>' : ''}` : ''}
       ${whyAll(h) ? `<h2>为什么全猜中</h2><p class="why-all">${whyAll(h)}</p>` : ''}
@@ -538,12 +543,10 @@
       <div class="bar stick">${MENU}<button class="btn ghost" data-act="again">同牌重玩</button><button class="btn main" data-act="new">换一局</button></div></section>`;
   }
 
-  /* 大图预览：翻看不耗牌。出题时点句子写入草稿；交图和投票时，正在看的这张就是拟选 */
+  /* 大图预览：翻看不耗牌。出题时点句子写入草稿；交图和投票时只是看，按下确认才选定正在看的这张 */
   const stage = () => (daily ? `daily${daily.d.day}${daily.at}${daily.open}` : game.gameId + game.round + game.phase);
   function renderPreview() {
-    let v = view();
-    if (v.canAct && v.phase !== 'compose' && chosen(v) !== shown && !(v.options && v.options[shown].mine)) { send('draft', v.phase === 'vote' ? { no: shown } : { card: v.hand[shown] }); v = view(); }
-    const cards = pool(v), id = cards[shown], compose = v.phase === 'compose', numbered = !!v.options;
+    const v = view(), cards = pool(v), id = cards[shown], compose = v.phase === 'compose', numbered = !!v.options;
     const used = v.history.map((h) => h.line);
     preview.classList.toggle('plain', !compose);
     $('pv-title').textContent = numbered ? `${shown + 1} 号，共 ${cards.length} 张` : `第 ${shown + 1} 张，共 ${cards.length} 张`;
@@ -580,6 +583,7 @@
       b.disabled = mine; b.textContent = mine ? '这是你的图' : COPY[v.phase].pick(shown);
     }
   }
+  const choose = (v, i) => send('draft', v.phase === 'vote' ? { no: i } : { card: v.hand[i] });
   function step(n) { const c = pool(view()).length; if (c < 2) return; shown = (shown + n + c) % c; renderPreview(); }
 
   function sheet(title, body, bar) { $('mn-title').textContent = title; $('mn-body').innerHTML = body; $('mn-bar').innerHTML = bar; menuBox.showModal(); $('mn-bar').querySelector('[data-act=menu-close],[data-act=album]').focus(); guard(); }
@@ -742,6 +746,11 @@
       game = null; me = 0; guard(); render(true);
     },
     open(b) { shown = Number(b.dataset.i); preview.dataset.stage = stage(); renderPreview(); preview.showModal(); guard(); },
+    pick(b) { // 点一下拟选，再点看大图；自己的图和不能选的时候直接看大图
+      const i = Number(b.dataset.i), v = view();
+      if (!v.canAct || chosen(v) === i || (v.options && v.options[i].mine)) { acts.open(b); return; }
+      choose(v, i); render(); app.querySelectorAll('.card')[i].focus({ preventScroll: true });
+    },
     'pv-close'() { preview.close(); },
     'pv-prev'() { step(-1); },
     'pv-next'() { step(1); },
@@ -755,7 +764,8 @@
     },
     clear() { send('clear'); render(); app.querySelector('.card').focus({ preventScroll: true }); },
     ask() {
-      const v = view(), on = chosen(v), c = COPY[v.phase]; if (on < 0) return;
+      let v = view(); if (preview.open && v.phase !== 'compose') { choose(v, shown); v = view(); } // 在大图里确认，选的就是正在看的这张
+      const on = chosen(v), c = COPY[v.phase]; if (on < 0) return;
       if (v.phase !== 'compose') { acts.lock(); return; }
       $('cf-title').textContent = c.title;
       $('cf-note').textContent = c.note; $('cf-ok').textContent = c.ok;
@@ -765,9 +775,9 @@
     'cf-close'() { confirmBox.close(); },
     lock() {
       if (daily) { // 别的标签页可能已经猜过这一封，以先猜的为准
-        const r = dailyRecord(daily.d), had = r.picks.length > daily.at;
+        const kept = dailyRecord(daily.d), r = kept.picks.length < daily.at ? daily.r : kept, had = r.picks.length > daily.at; // 开着过了午夜，别的标签页已记到新的一天时，接着自己手里的记录猜
         daily.r = had ? r : D.daily.choose(daily.d, r, daily.no); daily.no = daily.r.picks[daily.at]; daily.open = true; dailyMem = daily.r;
-        try { localStorage.setItem(DAILY, JSON.stringify(daily.r)); } catch (e) { toast('浏览器不让保存，关掉页面后今天的成绩就没了'); }
+        try { let other = null; try { other = JSON.parse(localStorage.getItem(DAILY)); } catch (e) { /* 当作没有 */ } if (!(other && D.daily.isDay(other.day) && other.day > daily.d.day)) localStorage.setItem(DAILY, JSON.stringify(daily.r)); } catch (e) { toast('浏览器不让保存，关掉页面后今天的成绩就没了'); }
         if (preview.open) preview.close();
         D.sound.play(daily.no === letterNow().answer ? 'good' : 'plain'); guard(); render(true); return;
       }
@@ -837,7 +847,8 @@
 
   // 多人局切到后台就遮屏，回来要重新接手
   const hide = () => { if (party() && me !== null) cover(); else if (book && held && book.mode !== 'solo') { held = false; guard(); render(true); } };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+  let homeDay = today(); // 首页隔夜再打开，每日一梦要换成新的一天
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); else if (homeDay !== today()) { homeDay = today(); if (!game && !away && !lesson && !daily && !book && !menuBox.open) render(); } });
   addEventListener('pagehide', hide);
 
   // 只有别的标签页改了存档才会收到

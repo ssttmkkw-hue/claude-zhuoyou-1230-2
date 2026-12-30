@@ -159,7 +159,7 @@ const setIoU = (a, b) => { const u = new Set([...a, ...b]).size; return u ? a.fi
 const slowFit = (c, l, w) => D.KINDS.reduce((n, k, i) => n + w[i] * setIoU(D.cardById[c].tags[k], D.lineById[l].tags[k]), 0);
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 test('贴合度：加权交并比，空并集算零，与另写的算式逐对一致', () => {
-  assert.deepEqual(TASTE.slice(1), [[9, 8, 1, 1, 1], [4, 7, 4, 3, 1], [7, 6, 8, 3, 2]]);
+  assert.deepEqual(TASTE.slice(1), [[9, 8, 1, 1, 1], [6, 14, 11, 6, 2], [8, 7, 9, 3, 2]]);
   for (const w of [[4, 3, 3, 1, 1], ...TASTE.slice(1)]) for (const c of D.CARDS) for (const l of D.LINES) {
     const n = fit(c.id, l.id, w); assert(Number.isInteger(n)); assert(near(n / 840, slowFit(c.id, l.id, w)));
   }
@@ -266,19 +266,38 @@ test('主题图卡：主题图够用时整局都是，不够才掺别的；同�
   assert.deepEqual(newGame(7, 'x', 'solo', undefined, 8, false, 'mid', ''), newGame(7, 'x')); assert.equal('theme' in newGame(7, 'x', 'solo', undefined, 8, false, 'mid', 'toString'), false);
   for (const bad of ['', 'toString', null, 1, ['grow']]) assert.equal(E.restore(Object.assign(newGame(7), { theme: bad })), null);
 });
-test('每日一梦：两千天都凑得出题，同一天结果相同；答案在寄信人看重的一组里唯一最多，关联图不当诱饵', () => {
-  const Y = D.daily, at = [0, 0, 0, 0], day = (i) => new Date(Date.UTC(2026, 11, 31) + i * 864e5).toISOString().slice(0, 10); let seen = [], repeat = 0;
+test('每日一梦：两千天都凑得出题，同一天结果相同；答案在寄信人看重的一组里唯一最多；三封由浅入深', () => {
+  const Y = D.daily, at = [0, 0, 0, 0], day = (i) => new Date(Date.UTC(2026, 11, 31) + i * 864e5).toISOString().slice(0, 10), plain = [0, 0, 0]; let seen = [], repeat = 0, first = 0;
+  assert.deepEqual(Y.pools().flat().sort(), D.LINES.map((l) => l.id).sort()); assert(Y.pools().every((x) => x.length === 44));
   for (let i = -5; i < 2000; i++) {
-    const d = Y.of(day(i)); assert.equal(d.no, i + 1); assert.deepEqual(d, Y.of(day(i))); assert.deepEqual(d.letters.map((x) => x.from).sort(), [1, 2, 3]);
+    const d = Y.of(day(i)); assert.equal(d.no, i + 1); assert.deepEqual(d, Y.of(day(i))); assert.deepEqual(d.letters.slice(1).map((x) => [x.from, x.kind, !!x.guest]), [[3, 'mood', false], [2, 'idea', true]]); assert(['obj', 'act'].includes(d.letters[0].kind)); first += d.letters[0].from === 1;
     if (new Set(d.letters.flatMap((x) => x.options)).size < 12) repeat++;
-    for (const x of d.letters) {
-      const l = D.lineById[x.line], a = x.options[x.answer], n = (c) => D.cardById[c].tags[x.kind].filter((y) => l.tags[x.kind].includes(y)).length; at[x.answer]++;
-      assert(l.cards.includes(a) && !D.isLoose(a, x.line)); assert.equal(new Set(x.options).size, 4); assert.equal(x.kind, ['', 'obj', 'act', 'mood'][x.from]); assert.equal(D.ai.NAME[x.kind], D.ai.favorite(x.from));
-      x.options.forEach((c, k) => { if (k === x.answer) return; assert(n(c) < n(a) && !l.cards.includes(c) && fit(c, x.line) < fit(a, x.line)); const w = Y.reason(x, k); assert(w.answer.length > w.picked.length); });
-    }
-    if (i >= 0) { if (i % 44 === 0) seen = []; const ls = d.letters.map((x) => x.line); if (i < 44) assert(!ls.some((x) => seen.includes(x)), '头四十四天不重复用句'); seen.push(...ls); }
+    d.letters.forEach((x, no) => {
+      const l = D.lineById[x.line], a = x.options[x.answer], n = (c) => D.cardById[c].tags[x.kind].filter((y) => l.tags[x.kind].includes(y)).length, related = (c) => l.cards.includes(c) && !D.isLoose(c, x.line); at[x.answer]++;
+      assert(related(a)); assert.equal(new Set(x.options).size, 4); assert.equal(D.ai.NAME[x.kind], D.ai.favorite(x.from, x.guest));
+      x.options.forEach((c, k) => { if (k === x.answer) return; assert(n(c) < n(a)); assert(no === 2 || !l.cards.includes(c)); assert(no || fit(c, x.line) < fit(a, x.line)); const w = Y.reason(x, k); assert(w.answer.length > w.picked.length); assert.equal(w.also, related(c)); });
+      if (no === 2) assert(x.options.filter(related).length > 1, '第三封至少还有一张也说得通');
+      const s = x.options.map((c) => fit(c, x.line)), m = Math.max(...s); if (s[x.answer] === m) plain[no] += 1 / s.filter((y) => y === m).length / 2005;
+    });
+    if (i >= 0) { if (i % 44 === 0) seen = []; const ls = d.letters.map((x) => x.line); assert(!ls.some((x) => seen.includes(x)), '四十四天内不重复用句'); seen.push(...ls); }
   }
-  assert(repeat < 40, repeat); for (const x of at) assert(x > 1300 && x < 1700, at.join());
+  console.log('  只看总体相似，三封各猜中', plain.map((x) => (x * 100).toFixed(0) + '%').join(' ')); assert(plain[0] > 0.99 && plain[1] < 0.9 && plain[2] < plain[1] - 0.1);
+  assert(first > 600 && first < 1400, first); assert(repeat < 200, repeat); for (const x of at) assert(x > 1300 && x < 1700, at.join());
+});
+test('机器出题的脾气：新手和普通先挑合自己脾气的图句，老手不露；说明只讲真对上的词，真人出题不说', () => {
+  const rate = {};
+  for (const level of ['easy', 'mid', 'hard']) for (const guest of [false, true]) {
+    let n = 0, on = 0; for (let s = 0; s < 150; s++) {
+      let g = newGame(s + 40, 'x', 'solo', undefined, 8, false, level, '', guest); while (g.phase !== 'over') g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]);
+      for (const h of g.history) {
+        const v = D.ai.voice(h, 'solo', level, guest), a = h.options.find((o) => o.author === h.speaker).card; if (h.speaker === 0 || level === 'hard') { assert.equal(v, null); if (h.speaker === 0) continue; }
+        const w = D.ai.voice(h, 'solo', 'mid', guest); n++; if (!w) continue; on++;
+        assert.equal(D.ai.NAME[w.kind], D.ai.favorite(h.speaker, guest)); assert(w.tags.length && w.tags.every((x) => D.lineOf(h.line).tags[w.kind].includes(x) && D.cardById[a].tags[w.kind].includes(x)));
+      }
+    }
+    rate[level + (guest ? '阿远' : '')] = on / n;
+  }
+  console.log('  合脾气的题：', Object.entries(rate).map(([k, x]) => k + ' ' + (x * 100).toFixed(0) + '%').join('，')); for (const k in rate) assert(k.startsWith('hard') ? rate[k] < 0.75 : rate[k] > 0.9, k);
 });
 test('每日一梦的记录：猜过不能改，刷新接着猜；连续天数断了重算，同一天和拨回日期都不重复累计；坏记录当空的', () => {
   const Y = D.daily, all = (day, r, right) => { const d = Y.of(day); r = Y.record(JSON.parse(JSON.stringify(r)), d); for (const x of d.letters) r = Y.record(JSON.parse(JSON.stringify(Y.choose(d, r, right ? x.answer : (x.answer + 1) % 4))), d); return r; };
@@ -574,7 +593,7 @@ test('题库更新前投的票：按今天的算式讲不通时直说，不编�
   assert(k > 100);
 });
 test('阿远：只在单人局替下小潮，存档认得，看不到的信息不影响他；说明与投票同一套权重，各席胜率不离谱', () => {
-  const E = D.engine, mk = (s, lv, on = true) => newGame(s, 'x', 'solo', undefined, 8, false, lv, null, on), win = [0, 0, 0, 0], N = 1500; let why = 0;
+  const E = D.engine, mk = (s, lv, on = true) => newGame(s, 'x', 'solo', undefined, 8, false, lv, null, on), win = [0, 0, 0, 0], N = 5000; let why = 0;
   assert.equal(E.seatsOf('solo', null, true)[2].name, '阿远'); assert.equal(E.seatsOf('duo', ['甲', '乙'], true)[2].name, '乙'); assert.equal(newGame(1, 'x', 'duo', undefined, 8, false, 'mid', null, true).guest, undefined);
   assert.deepEqual(mk(5).hands, newGame(5).hands); assert.equal(E.restore({ ...copy(mk(5)), guest: 1 }), null); assert.equal(E.restore({ ...copy(newGame(5, 'x', 'duo')), guest: true }), null); assert.equal(D.ai.favorite(2, true), '寓意'); assert.equal(D.ai.favorite(2), '动作');
   for (const lv of ['easy', 'mid', 'hard']) for (let s = 0; s < 40; s++) {
@@ -585,7 +604,7 @@ test('阿远：只在单人局替下小潮，存档认得，看不到的信息�
   }
   assert(why > 100);
   for (let s = 0; s < N; s++) { let g = mk(s * 7 + 1); while (g.phase !== 'over') g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); const m = Math.max(...g.scores), k = g.scores.filter((x) => x === m).length; g.scores.forEach((x, i) => { if (x === m) win[i] += 1 / k / N; }); }
-  assert(win.every((x) => x > 0.2 && x < 0.3), win.join());
+  console.log("  有阿远时的胜率：", win.map((x) => (x * 100).toFixed(1) + "%").join(" ")); assert(win.every((x) => x > 0.2 && x < 0.3), win.join());
 });
 test('同图异梦：人写的和机器挑的凑满四句，不重句、不用牵强的；换图、盖章、存取都对，旧点击和坏存档拒绝', () => {
   let weak = 0; const W = D.write, go = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert(r.ok, r.error); assert.deepEqual(W.restore(copy(r.book)), r.book); return r.book; }, no = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert.equal(r.ok, false); assert.equal(r.book, b); return r.error; };
