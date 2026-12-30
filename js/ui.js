@@ -123,6 +123,8 @@
     if (m.why === 'guess') return m.shared.length ? `${n}和这句话都有${list(m.shared)}。` : `${n}和这句话没有共同点。`;
     if (m.why === 'blank') return '哪张都对不上这句话，随手投的。';
     if (m.why === 'tie') return `${n}和答案一样贴题，随手选了一张。`;
+    if (m.why === 'kin') return `${n}和答案同样贴题，但句子里的「${m.kin[0]}」让人想到 ${n}里的「${m.kin[1]}」。`;
+    if (m.kind !== m.fav) return `先看${D.ai.NAME[m.fav]}，${m.lead > 0 ? `${n}略占上风` : m.lead < 0 ? '答案略占上风' : '两张不分上下'}；再比${kind}，${whyWrong({ ...m, fav: m.kind }).replace(`${kind}上，`, '')}`;
     if (m.why === 'more') return `${kind}上，${n}对上了${list(m.shared)}，答案${m.other.length ? `只对上${list(m.other)}` : '一个也没对上'}。`;
     return m.shared.join() === m.other.join() ? `${n}和答案都对上了${list(m.shared)}，但 ${n}的其他${kind}更少，显得更贴题。`
       : `${n}对上了${list(m.shared)}，答案对上了${list(m.other)}，但 ${n}的其他${kind}更少，显得更贴题。`;
@@ -176,16 +178,17 @@
       const w = v.waiting.includes(i);
       return v.phase === 'submit' ? (w ? '未交' : '已交') : w ? '未投' : '已投';
     };
-    return `<ul class="seats" aria-label="座位与总分">${seats().map((s, i) => `<li class="s${i}${i === v.speaker ? ' on' : ''}"><b><i aria-hidden="true">${s.mark}</i> ${s.name}</b><span>${v.scores[i]} 分 ${state(i)}</span></li>`).join('')}</ul>`;
+    return `<ul class="seats" aria-label="座位与总分">${seats().map((s, i) => `<li class="s${i}${i === v.speaker ? ' on' : ''}${game.mode === 'duo' && v.canAct && i === v.seat ? ' me' : ''}"><b><i aria-hidden="true">${s.mark}</i> ${s.name}</b><span>${v.scores[i]} 分 ${state(i)}</span></li>`).join('')}</ul>`;
   }
 
   /* 出题、交图、投票共用一屏：上方提示，中间图卡，底部二次确认 */
   function renderPick(v) {
     const cards = pool(v), on = chosen(v), voting = v.phase === 'vote', who = seats()[v.speaker].name;
     const round = `第 ${v.round} 轮，共 ${v.rounds} 轮`;
+    const duo = game.mode === 'duo', self = seats()[v.seat].name; // 双人局直接点名，免得忘了手机在谁手里
     const head = v.phase === 'compose'
       ? `<h1>${game.mode === 'duo' ? `${who}来出题` : '轮到你出题'}，挑一张图</h1><p class="note">${round}。点开挑句子，翻看不耗牌。</p>`
-      : `<h1 class="q">「${phrase(v.publicLine)}」</h1><p class="tip">${!voting ? `${who}出的题。交一张最像这句话的图` : v.canAct ? `哪张是${who}的图？` : '四张图已混洗，你出题，本轮不投票'}</p><p class="note">${round}</p>`;
+      : `<h1 class="q">「${phrase(v.publicLine)}」</h1><p class="tip">${!voting ? duo ? `${self}，交一张最像这句话的图` : `${who}出的题。交一张最像这句话的图` : v.canAct ? `${duo ? `${self}，` : ''}哪张是${who}的图？` : '四张图已混洗，你出题，本轮不投票'}</p><p class="note">${round}</p>`;
     const label = (id, i) => `${voting ? `${i + 1} 号` : `第 ${i + 1} 张`}：${D.cardById[id].alt}${voting && v.options[i].mine ? '，你交的图' : ''}${i === on ? '，已拟选' : ''}`;
     const tag = (i) => (i === on ? '<span class="tag">✓ 拟选</span>' : voting && v.options[i].mine ? '<span class="tag own">你的图</span>' : '');
     const c = COPY[v.phase];
@@ -215,14 +218,14 @@
       const voters = h.votes.map((n, s) => (n === i ? s : -1)).filter((s) => s >= 0), win = o.author === h.speaker;
       return `<button class="card${win ? ' picked' : ''}" data-act="open" data-i="${i}" aria-label="${i + 1} 号，${seats()[o.author].name}的图${win ? '，答案' : ''}，得票：${voters.map((s) => seats()[s].name).join('、') || '无'}">${stamp(o.card, false)}<span class="no" aria-hidden="true">${i + 1}</span><span class="votes">${voters.map((s) => `<i class="s${s}" data-voter="${s}">${seats()[s].mark}</i>`).join('')}</span><span class="tag${win ? '' : ' own'}">${win ? '✓ 答案 ' : ''}${seatName(o.author)}</span></button>`;
     };
-    app.innerHTML = `<section class="screen reveal"><div class="ask"><h1>${OUTCOME[h.outcome](h)}</h1><p class="q">「${phrase(h.line)}」</p></div>
+    app.innerHTML = `<section class="screen reveal"><div class="ask"><h1>${OUTCOME[h.outcome](h)}</h1><p class="q">「${phrase(h.line)}」</p>${h.rows.map((r, i) => (r.lure > 1 ? `<p class="fooled"><b class="s${i}">${seatName(i)}</b>一张图骗走 ${r.lure} 票</p>` : '')).join('')}</div>
       ${seatsHtml(v)}
       <div class="hand wide">${h.options.map(card).join('')}</div>
-      ${scoreTable(h)}<p class="note">${RULE[h.outcome]}另外，每骗到一票加 1 分。</p>
+      ${game.mode === 'duo' ? talk(h) + '<h2>本轮得分</h2>' : ''}${scoreTable(h)}<p class="note">${RULE[h.outcome]}另外，每骗到一票加 1 分。</p>
       ${misses(h).length ? `<h2>为什么投错</h2><ul class="why">${misses(h).map((m) => `<li><b class="s${m.seat}">${seatName(m.seat)}</b> ${whyWrong(m)}</li>`).join('')}</ul>` : ''}
       ${whyAll(h) ? `<h2>为什么全猜中</h2><p class="why-all">${whyAll(h)}</p>` : ''}
       <p class="note">${rarity(h)}</p>
-      <h2>同一张图，还能读成</h2><p class="others">${D.ai.others(h).map((l) => `「${phrase(l)}」`).join('<br>')}</p>${talk(h)}
+      <h2>同一张图，还能读成</h2><p class="others">${D.ai.others(h).map((l) => `「${phrase(l)}」`).join('<br>')}</p>${game.mode === 'duo' ? '' : talk(h)}
       <div class="bar stick">${MENU}<button class="btn main" data-act="next">${last ? '看总分' : '下一轮'}</button></div>
       <svg class="wires" aria-hidden="true"></svg></section>`;
     drawWires(moved);

@@ -27,32 +27,42 @@
     return rest.filter((s) => s.n < n).length / rest.length;
   }
 
+  // 近义联想：句子里没直接对上的词，有几个和图里的词相近。只在贴合度相同时用来取舍
+  const near = {}; for (const p of D.KIN) { const [a, b] = split(p); (near[a] = near[a] || []).push(b); (near[b] = near[b] || []).push(a); }
+  function split(p) { const all = new Set(D.CARDS.flatMap((c) => KINDS.flatMap((k) => c.tags[k]))); for (let i = 1; i < p.length; i++) if (all.has(p.slice(0, i)) && all.has(p.slice(i))) return [p.slice(0, i), p.slice(i)]; throw new Error('不认得的近义词：' + p); }
+  function kin(card, line) {
+    const has = KINDS.flatMap((k) => D.cardById[card].tags[k]);
+    return KINDS.flatMap((k) => D.lineOf(line).tags[k]).filter((x) => !has.includes(x)).map((x) => [x, (near[x] || []).find((y) => has.includes(y))]).filter((x) => x[1]);
+  }
+
   const oneOf = (list, rnd) => list[Math.floor(X.nextRandom(rnd).value * list.length)];
-  const best = (list, f, rnd) => { const n = list.map(f), m = Math.max(...n); return oneOf(list.filter((_, i) => n[i] === m), rnd); };
+  const tops = (list, f) => { const n = list.map(f), m = Math.max(...n); return list.filter((_, i) => n[i] === m); };
+  const best = (list, f, rnd, then) => { const t = tops(list, f); return oneOf(then ? tops(t, then) : t, rnd); };
 
   function decide(v, rnd) {
     if (v.phase === 'compose') { // 避开本局用过的句子，在超过样本 80% 到 94% 的图句对里按种子选一组；一组都没有就取最接近的
       const used = v.history.map((h) => h.line), pairs = [];
-      for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id)) pairs.push({ card, line: l.id });
+      for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id) && !D.isLoose(card, l.id)) pairs.push({ card, line: l.id });
       return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd);
     }
     const w = TASTE[v.seat];
-    if (v.phase === 'submit') return { card: best(v.hand, (c) => fit(c, v.publicLine, w), rnd) };
+    if (v.phase === 'submit') return { card: best(v.hand, (c) => fit(c, v.publicLine, w), rnd, (c) => kin(c, v.publicLine).length) };
     const nos = v.options.map((_, i) => i).filter((i) => !v.options[i].mine);
-    return { no: best(nos, (i) => fit(v.options[i].card, v.publicLine, w), rnd) };
+    return { no: best(nos, (i) => fit(v.options[i].card, v.publicLine, w), rnd, (i) => kin(v.options[i].card, v.publicLine).length) };
   }
 
   /* 误判说明：只用揭晓后的公开记录，按该席投票时的同一套权重重算。猜中或未投票时返回 null。
-     why：more 对上的标签更多；purer 标签不更多但无关内容更少；tie 同分；blank 全都对不上；guess 真人，只列共同点 */
+     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；tie 同分；blank 全都对不上；guess 真人，只列共同点 */
   function explain(h, seat, mode) {
     const no = h.votes[seat];
     if (no === null || h.options[no].author === h.speaker) return null;
     const card = h.options[no].card, answer = h.options.find((o) => o.author === h.speaker).card, w = X.seatsOf(mode)[seat].kind === 'ai' && TASTE[seat];
     if (!w) return { seat, no, why: 'guess', shared: KINDS.flatMap((k) => both(card, h.line, k)) };
     const a = parts(card, h.line, w), b = parts(answer, h.line, w), gap = a.map((x, i) => x - b[i]);
-    if (gap.reduce((x, y) => x + y, 0) === 0) return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank' };
+    if (gap.reduce((x, y) => x + y, 0) === 0) { const k = kin(card, h.line); if (k.length > kin(answer, h.line).length) return { seat, no, why: 'kin', kin: k[0] }; return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank' }; }
     const kind = KINDS[gap.indexOf(Math.max(...gap))], shared = both(card, h.line, kind), other = both(answer, h.line, kind);
-    return { seat, no, why: shared.length > other.length ? 'more' : 'purer', kind, shared, other };
+    const f = w.indexOf(Math.max(...w)); // 这台机器最看重的一组谁占上风。真正输在别的组时，界面要说清楚
+    return { seat, no, why: shared.length > other.length ? 'more' : 'purer', kind, shared, other, fav: KINDS[f], lead: Math.sign(gap[f]) };
   }
 
   /* 全猜中的说明：答案和最像的一张诱饵各对上哪些标签。诱饵按均衡权重挑，同分取编号小的。 */
@@ -87,5 +97,5 @@
   }
 
   const favorite = (seat) => NAME[KINDS[TASTE[seat].indexOf(Math.max(...TASTE[seat]))]];
-  D.ai = { NAME, TASTE, fit, percentile, decide, explain, explainAll, others, favorite, seedFor, step };
+  D.ai = { NAME, TASTE, fit, percentile, kin, decide, explain, explainAll, others, favorite, seedFor, step };
 })(typeof window !== 'undefined' ? window : globalThis);

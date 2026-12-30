@@ -157,6 +157,7 @@ input::placeholder { color: #5f6b75; }
 .card .tag.own { background: var(--ink); }
 
 /* 揭晓 */
+.fooled { font-size: 15px; margin-top: 4px; } .seats li.me { background: rgba(255, 255, 255, .16); border-radius: 6px 6px 0 0; }
 .reveal, .over { position: relative; }
 /* 底部按钮栏是固定的，聚焦或滚动到某项时给它让出位置 */
 .reveal .card, .reveal .thumb, .over summary { scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); }

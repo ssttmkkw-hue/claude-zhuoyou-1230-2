@@ -154,7 +154,7 @@ test('补牌：牌堆够时每席补一张，末轮后不补', () => {
   assert(g.hands.every((h) => h.length === 4)); assert.equal(g.hands[1][3], 'x1'); assert.equal(g.deck.length, 4); assert.equal(g.speaker, 1);
   g = ok({ ...g, phase: 'reveal' }, 'next'); assert.equal(g.phase, 'over'); assert.equal(g.deck.length, 4);
 });
-const { fit, percentile, decide, explain, seedFor, TASTE } = D.ai;
+const { fit, percentile, kin, decide, explain, seedFor, TASTE } = D.ai;
 const setIoU = (a, b) => { const u = new Set([...a, ...b]).size; return u ? a.filter((x) => b.includes(x)).length / u : 0; };
 const slowFit = (c, l, w) => ['obj', 'act', 'mood'].reduce((n, k, i) => n + w[i] * setIoU(D.cardById[c].tags[k], D.lineById[l].tags[k]), 0);
 const near = (a, b) => Math.abs(a - b) < 1e-9;
@@ -172,8 +172,8 @@ test('出题：选中的图句对落在 80% 到 94% 分位，没有时取最近�
     const v = viewFor(g, g.speaker), used = v.history.map((h) => h.line), d = decide(v, seedFor(g, g.speaker));
     const far = (c, l) => { const o = D.CARDS.filter((x) => x.id !== c); return o.filter((x) => slowFit(x.id, l, [4, 3, 3]) < slowFit(c, l, [4, 3, 3]) - 1e-9).length / o.length; };
     const off = (c, l) => { const q = far(c, l); return Math.max(0, 0.8 - q, q - 0.94); };
-    assert(v.hand.includes(d.card) && D.lineById[d.line].cards.includes(d.card) && !used.includes(d.line));
-    for (const c of v.hand) for (const l of D.linesFor(c)) if (!used.includes(l.id)) assert(off(c, l.id) >= off(d.card, d.line) - 1e-9);
+    assert(v.hand.includes(d.card) && D.lineById[d.line].cards.includes(d.card) && !used.includes(d.line) && !D.isLoose(d.card, d.line));
+    for (const c of v.hand) for (const l of D.linesFor(c)) if (!used.includes(l.id) && !D.isLoose(c, l.id)) assert(off(c, l.id) >= off(d.card, d.line) - 1e-9);
   });
 });
 test('交图与投票：各按本席权重取最高，投票排除自己', () => {
@@ -183,7 +183,7 @@ test('交图与投票：各按本席权重取最高，投票排除自己', () =>
       const v = viewFor(g, seat), d = decide(v, seedFor(g, seat)), vote = g.phase === 'vote';
       const cards = vote ? v.options.filter((o) => !o.mine).map((o) => o.card) : v.hand, got = vote ? v.options[d.no].card : d.card;
       assert(cards.includes(got));
-      for (const c of cards) assert(slowFit(c, v.publicLine, TASTE[seat]) <= slowFit(got, v.publicLine, TASTE[seat]) + 1e-9);
+      for (const c of cards) { const a = slowFit(c, v.publicLine, TASTE[seat]), b = slowFit(got, v.publicLine, TASTE[seat]); assert(a <= b + 1e-9); if (near(a, b)) assert(kin(c, v.publicLine).length <= kin(got, v.publicLine).length); }
     }
   });
 });
@@ -219,6 +219,8 @@ test('误判说明：机器每次错投都有依据，标签真实存在', () =>
       seen[m.why] = (seen[m.why] || 0) + 1; const c = h.options[m.no].card;
       if (!seat) { assert.equal(m.why, 'guess'); continue; }
       const a = slowFit(c, h.line, TASTE[seat]), b = slowFit(ans, h.line, TASTE[seat]);
+      if (m.why === 'kin') { assert(near(a, b)); assert(kin(c, h.line).length > kin(ans, h.line).length); assert(!L.obj.concat(L.act, L.mood).includes(m.kin[1]) || m.kin[0] !== m.kin[1]); continue; }
+      { const T = TASTE[seat], f = ['obj', 'act', 'mood'][T.indexOf(Math.max(...T))]; if (m.fav) { assert.equal(m.fav, f); const g = setIoU(D.cardById[c].tags[f], L[f]) - setIoU(D.cardById[ans].tags[f], L[f]); assert.equal(m.lead, Math.abs(g) < 1e-9 ? 0 : Math.sign(g)); } }
       if (m.why === 'tie' || m.why === 'blank') { assert(near(a, b)); assert.equal(m.why === 'blank', a === 0); continue; }
       assert(a > b); assert(m.shared.length);
       for (const [id, list] of [[c, m.shared], [ans, m.other]]) assert.deepEqual(list, L[m.kind].filter((x) => D.cardById[id].tags[m.kind].includes(x)));
@@ -271,6 +273,13 @@ test('退役句：出现过的编号都还查得到，不再发出，机器也�
   const ids = D.LINES.concat(D.RETIRED).map((l) => l.id); assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(ids.map((x) => Number(x.slice(1))).sort((a, b) => a - b), Array.from({ length: 83 }, (_, i) => i + 1), '编号连续，换掉的句子要留存根');
   for (const l of D.RETIRED) { assert.equal(D.lineOf(l.id).text, l.text); for (const c of D.CARDS) { assert(!D.engine.fits('solo', c.id, l.id) && !D.engine.fits('duo', c.id, l.id)); assert(!D.linesFor(c.id).includes(l)); } }
+});
+test('牵强的图句：名单都是真实关联，每张图至少还有三句给机器；评审里的两个例子已改', () => {
+  let k = 0; for (const c of D.CARDS) { const l = D.linesFor(c.id), n = l.filter((x) => D.isLoose(c.id, x.id)).length; k += n; assert(l.length - n >= 3, c.id); }
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../js/data.js'), 'utf8').match(/LOOSE = '([^']+)'/)[1]; assert.equal(k, src.split(/[ ,]/).length, '名单里有不存在的图句');
+  assert(!D.lineById.s38.cards.includes('c23')); // “这里的冬天，不收门票”不再配手风琴
+  const L = 'w:拿星光换一个好梦'; assert.deepEqual(D.lineOf(L).tags, { obj: ['星'], act: ['卖', '睡'], mood: [] });
+  for (const w of TASTE.slice(1)) assert(fit('c02', L, w) > fit('c13', L, w)); // 该投月亮摊，不该投星河茶壶
 });
 test('旧存档：本轮或往轮用了退役句、改过关联的句子，都能接着玩到终局', () => {
   for (const mode of ['solo', 'duo']) for (const line of ['s47', 's50', 's07', 's26']) for (const phase of ['submit', 'vote', 'reveal', 'later']) {

@@ -229,7 +229,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         assert.equal(await js(`document.querySelectorAll('dialog[open],.card,.stamp').length+document.getElementById('pv-art').innerHTML.length+document.getElementById('pv-lines').innerHTML.length+document.getElementById('pv-strip').innerHTML.length+document.getElementById('cf-art').innerHTML.length+document.getElementById('cf-line').innerHTML.length`), 0, '遮屏残留私密内容');
         assert.doesNotMatch(await js(`document.getElementById('app').innerHTML`), /「|aria-label="[^"]*张：/);
       };
-      const take = () => twice('[data-act=take]');
+      const take = async () => { // 接手后，座位栏高亮的就是接手的人；交图和投票时提示语点名
+        const who = (await js(`document.querySelector('h1').textContent`)).slice(6); await twice('[data-act=take]'); assert((await js(`document.querySelector('.seats .me').textContent`)).includes(who));
+        const tip = await js(`(document.querySelector('.tip')||{}).textContent||''`); if (tip) { assert(tip.startsWith(who + '，')); assert(await js(`document.querySelector('.tip').getBoundingClientRect().height`) > 0, '小屏也要看得到'); }
+      };
       const play = async (sel) => { await tap(sel); await twice('#pv-send'); };
       const OWN = '月亮<b>&等外婆回家', hands = {}, voteOther = async () => { await sealed(); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await play(`.card[data-i="${(o + 1) % 4}"]`); };
       const last = w === 320 ? 8 : 2;
@@ -242,7 +245,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           assert.equal(await js(`document.getElementById('pv-send').disabled`), false); await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`); await sleep(400);
           await cover('甲', '出题'); await js(`delete document.hidden`); await take(); assert.equal(await js(`document.querySelector('.draft .q').textContent`), `「${OWN}」`, '遮屏后自写句仍在，特殊字符按原样显示');
           await tap('[data-act=ask]'); await twice('#confirm [data-act=lock]');
-          await cover('乙', '交图'); await take(); hands.b = await labels(); assert(!hands.b.split(',').some((x) => hands.a.includes(x.slice(6)) && x.length > 12), '乙看到了甲的牌');
+          await cover('乙', '交图'); await take(); hands.b = await labels(); await audit('duo-submit'); assert(!hands.b.split(',').some((x) => hands.a.includes(x.slice(6)) && x.length > 12), '乙看到了甲的牌');
           await play('.card'); assert.equal(await count('.card'), 4); await voteOther(); // 同一人接着投票，不必再传
         } else if (sp === 0 || sp === 2) {
           const [x, y] = sp ? ['乙', '甲'] : ['甲', '乙'];
