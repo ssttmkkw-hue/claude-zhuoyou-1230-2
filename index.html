@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12283a">
+<meta name="description" content="看图选句，寄出一个让人猜的梦。中文竖屏单机游戏。">
+<title>梦境投稿箱</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23c8402f'/%3E%3Cpath d='M6 10h20v13H6zM6 10l10 8 10-8' fill='none' stroke='%23fbf3df' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="app"></main>
+
+<dialog id="preview" aria-labelledby="pv-title">
+  <div class="pv">
+    <header class="pv-top">
+      <button class="icon" data-act="pv-prev" aria-label="上一张手牌">‹</button>
+      <h2 id="pv-title"></h2>
+      <button class="icon" data-act="pv-next" aria-label="下一张手牌">›</button>
+    </header>
+    <div class="pv-art" id="pv-art"></div>
+    <div class="pv-lines" id="pv-lines" role="group" aria-label="六句候选，选一句"></div>
+    <footer class="bar">
+      <button class="btn ghost" data-act="pv-close">返回手牌</button>
+      <button class="btn main" data-act="ask" id="pv-send">投这一组</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="confirm" class="sheet" aria-labelledby="cf-title">
+  <h2 id="cf-title">寄出这一组吗？</h2>
+  <div class="cf-body"><div class="cf-art" id="cf-art"></div><p class="cf-line" id="cf-line"></p></div>
+  <p class="note">寄出后不能更改。其他人只会看到这句话，看不到图是哪张。</p>
+  <!-- “确认”放在左侧，与上一步右侧的“投这一组”错开，连点不会误寄 -->
+  <div class="bar">
+    <button class="btn main" data-act="lock">确认寄出</button>
+    <button class="btn ghost" data-act="cf-close" autofocus>再想想</button>
+  </div>
+</dialog>
+
+<noscript>这个游戏需要启用 JavaScript。</noscript>
+<script src="js/data.js"></script>
+<script src="js/art.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
