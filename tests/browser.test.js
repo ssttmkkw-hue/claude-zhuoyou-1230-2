@@ -1,5 +1,5 @@
 // 运行：node tests/browser.test.js [截图目录]。需要 Node 22+ 与本机 Chrome（可用 CHROME 指定路径），无第三方依赖。
-// 起一个本地静态服务器，把仓库挂在 /dream/ 子路径下，用真实触摸事件走完第 1 轮流程。
+// 起一个本地静态服务器，把仓库挂在 /dream/ 子路径下，用真实触摸事件走完整局：出题、交图、投票、揭晓、总分、重开。
 'use strict';
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const { spawn } = require('child_process');
@@ -49,14 +49,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // 可达性：可见按钮 ≥44×44、在视口内（句条可滚动）、无重叠遮挡、无横向溢出
     const audit = async (name) => {
       const bad = await js(`(()=>{const top=[...document.querySelectorAll('dialog[open]')].pop()||document.getElementById('app');const out=[];
-        for(const b of top.querySelectorAll('button')){const r=b.getBoundingClientRect(),n=b.dataset.act+':'+b.textContent.trim();
+        const page=!top.matches('dialog'),long=page&&document.querySelector('.stick');
+        if(page&&!long&&document.documentElement.scrollHeight>innerHeight+1)out.push('纵向滚动 '+document.documentElement.scrollHeight);
+        for(const b of top.querySelectorAll('button:not([hidden]),summary')){if(long&&!b.closest('.stick'))b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect(),n=(b.dataset.act||'summary')+':'+b.textContent.trim();
           if(r.width<44||r.height<44)out.push('小热区 '+n+' '+r.width+'x'+r.height);
           if(b.classList.contains('slip'))continue;
           if(r.left<0||r.right>innerWidth||r.top<0||r.bottom>innerHeight)out.push('越界 '+n);
           const h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);if(!b.contains(h))out.push('被遮挡 '+n)}
         if(document.documentElement.scrollWidth>innerWidth)out.push('横向滚动');
-        const l=document.getElementById('pv-lines');if(document.getElementById('preview').open&&l.clientHeight<100)out.push('句条过矮 '+l.clientHeight);
-        return out})()`);
+        const l=document.getElementById('pv-lines');if(document.getElementById('preview').open&&(l.clientHeight<(l.querySelector('.slip')?100:30)||(!l.querySelector('.slip')&&l.scrollHeight>l.clientHeight+1)))out.push('句条过矮 '+l.clientHeight);
+        if(long)scrollTo(0,0);return out})()`);
       assert.equal(bad.join('；'), '', tag + ' ' + name);
       if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, `${tag}-${name}.png`), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
     };
@@ -100,24 +102,73 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.equal(await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label')).join()`), hand, '取消后手牌不变');
       await tap('.card[data-i="0"]'); await tap('.slip:nth-child(1)');
       await twice('#pv-send'); assert.equal(await open('confirm'), true, '双击投稿停在确认层');
-      assert.equal(await js(`!!document.querySelector('.telegram')`), false);
+      assert.equal(await js(`!!document.querySelector('[data-act=open-votes]')`), false);
       await audit('confirm');
       await tap('[data-act=cf-close]'); assert.equal(await open('preview'), true, '再想想回到大图');
       await tap('#pv-send'); await twice('#confirm [data-act=lock]');
       assert.equal(await js(`document.querySelectorAll('dialog[open]').length`), 0);
-      assert.equal(await js(`!!document.querySelector('.telegram')`), true, '双击确认不应误点下一屏');
-      await audit('locked');
+      const has = (sel) => js(`!!document.querySelector(${JSON.stringify(sel)})`);
+      const count = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+      assert.equal(await has('[data-act=open-votes]'), true, '双击确认不应误点下一屏');
 
-      await tap('[data-act=again]');
-      assert.equal(await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label')).join()`), hand, '同一手重选');
-      if (w === 320) { // 纯键盘走一遍
-        await js(`document.querySelector('.card').focus()`); await key('Enter', 13); assert.equal(await open('preview'), true);
-        await js(`document.querySelector('.slip').focus()`); await key('Enter', 13);
-        await js(`document.getElementById('pv-send').focus()`); await key('Enter', 13);
-        assert.equal(await js(`document.activeElement.dataset.act`), 'cf-close', '默认焦点在再想想');
-        await js(`document.querySelector('#confirm [data-act=lock]').focus()`); await key('Enter', 13);
-        assert.equal(await js(`!!document.querySelector('.telegram')`), true);
+      // 揭晓前的牌面：去掉编号、替代文本、图形和“你的图”后，四张按钮必须完全一样，页面文字不出现作者
+      const sealed = async () => assert.equal(await js(`(()=>{const f=[...document.querySelectorAll('.card')].map(c=>{c=c.cloneNode(true);c.querySelectorAll('svg,.own').forEach(e=>e.remove());c.querySelector('.no').textContent='';c.removeAttribute('data-i');c.removeAttribute('aria-label');return c.outerHTML});return new Set(f).size})()`), 1, '牌面来源泄漏');
+      // 从揭晓页文字重新独立算一遍分，与表格逐格核对
+      let totals = [0, 0, 0, 0];
+      const NAMES = ['你', '阿灯', '小潮', '石头'];
+      const checkReveal = async (speaker) => {
+        const cards = (await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label'))`)).map((l) => l.match(/^\d 号，(.+?)的图(，答案)?，得票：(.+)$/));
+        const table = await js(`[...document.querySelectorAll('.score tbody tr')].map(r=>[...r.children].map(c=>c.textContent))`);
+        const ans = cards.find((c) => c[2]); assert.equal(ans[1], NAMES[speaker]);
+        const hits = ans[3] === '无' ? 0 : ans[3].split('、').length;
+        NAMES.forEach((name, i) => {
+          const own = cards.find((c) => c[1] === name), lure = i === speaker || own[3] === '无' ? 0 : own[3].split('、').length;
+          assert(!own[3].split('、').includes(name), '自投');
+          const some = hits > 0 && hits < 3, hit = ans[3].split('、').includes(name);
+          const base = some ? (i === speaker || hit ? 3 : 0) : i === speaker ? 0 : 2;
+          totals[i] += base + lure;
+          assert.equal(Number(table[i][1].match(/\d+$/)[0]), base); assert.equal(table[i][3], '+' + (base + lure)); assert.equal(Number(table[i][4]), totals[i]);
+        });
+        assert.equal(await count('.wires path'), 3);
+      };
+      await sealed(); await audit('watch');
+      await tap('.card[data-i="2"]'); assert.equal(await js(`getComputedStyle(document.getElementById('pv-send')).display`), 'none', '出题人不能投票'); await tap('[data-act=pv-close]');
+      await twice('[data-act=open-votes]'); assert.equal(await open('preview'), false); await sleep(1500);
+      await audit('reveal-1'); await checkReveal(0);
+      if (shots) { await js(`scrollTo(0,1e5)`); fs.writeFileSync(path.join(shots, tag + '-reveal-end.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
+
+      const enter = async (sel) => { await js(`document.querySelector(${JSON.stringify(sel)}).focus()`); await key('Enter', 13); };
+      for (let r = 2; r <= 4; r++) {
+        await twice('[data-act=next]'); assert.equal(await open('preview'), false, '双击下一轮不应误开图');
+        assert.equal(await count('.card'), 5 - r);
+        assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已交/g).length, 2, '机器已先暗交');
+        await audit('submit-' + r);
+        const go = w === 320 && r === 3 ? enter : tap; // 窄屏第 3 轮全程键盘
+        await go('.card'); await audit('submit-big-' + r);
+        await go('#pv-send'); assert.equal(await open('confirm'), true);
+        if (r === 2) { // 取消再改选
+          await tap('[data-act=cf-close]'); await tap('[data-act=pv-close]'); assert.equal(await count('.card.picked'), 1); await audit('submit-draft');
+          await tap('[data-act=clear]'); assert.equal(await count('.card.picked'), 0); assert.equal(await count('.card'), 3);
+          await tap('.card[data-i="1"]'); await tap('#pv-send');
+        }
+        await go('#confirm [data-act=lock]');
+        assert.equal(await count('.card'), 4); await sealed(); assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已投/g).length, 2); await audit('vote-' + r);
+        const own = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`);
+        await go(`.card[data-i="${own}"]`); assert.equal(await js(`document.getElementById('pv-send').disabled`), true, '不能自投');
+        await go('[data-act=pv-next]'); await audit('vote-big-' + r);
+        await go('#pv-send'); await audit('vote-confirm-' + r);
+        const pick = (own + 1) % 4 + 1;
+        assert.match(await js(`document.getElementById('cf-title').textContent`), new RegExp(`${pick} 号`));
+        if (go === tap) await twice('#confirm [data-act=lock]'); else await go('#confirm [data-act=lock]');
+        await sleep(1500); await audit('reveal-' + r); await checkReveal(r - 1);
+        assert.match(await js(`document.querySelectorAll('.card')[${pick - 1}].getAttribute('aria-label')`), /得票：你/);
       }
+      await twice('[data-act=next]'); assert.equal(await count('details'), 4);
+      assert.deepEqual((await js(`[...document.querySelectorAll('.rank strong')].map(e=>parseInt(e.textContent))`)), totals.slice().sort((a, b) => b - a));
+      await tap('summary'); await audit('over');
+      await tap('[data-act=again]');
+      assert.equal(await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label')).join()`), hand, '同牌重玩');
+      assert.match(await js(`document.querySelector('.seats').textContent`), /0 分.*0 分.*0 分.*0 分/, '重开清零');
       console.log('✓ ' + tag);
     }
     assert.deepEqual(problems, [], '控制台');

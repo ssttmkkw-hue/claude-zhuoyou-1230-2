@@ -1,9 +1,12 @@
 /* 规则数据：图卡标签与原创短句。图形参数在 art.js，二者只靠编号关联。
-   第 1 轮为最小样例：16 图、32 句，每图六句、每句恰好关联三图。 */
+   目前为最小样例：16 图、32 句，每图六句、每句恰好关联三图。 */
 (function (root) {
   'use strict';
   const D = (root.Dream = root.Dream || {});
   const t = (obj, act, mood) => ({ obj: obj.split(' '), act: act.split(' '), mood: mood.split(' ') });
+
+  // 16 图恰够四席各出题一次、不补牌。图库补足 44 张以上后改为 8 轮。
+  D.ROUNDS = 4;
 
   D.SCENES = { market: '夜市', sea: '海底', roof: '屋顶', waste: '荒原' };
 
