@@ -130,6 +130,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           assert.equal(Number(table[i][1].match(/\d+$/)[0]), base); assert.equal(table[i][3], '+' + (base + lure)); assert.equal(Number(table[i][4]), totals[i]);
         });
         assert.equal(await count('.wires path'), 3);
+        // 每个错投的人各有一条说明，编号与得票一致
+        const wrong = cards.flatMap((c, i) => (c[2] || c[3] === '无' ? [] : c[3].split('、').map((name) => ({ name, no: i + 1 }))));
+        const why = await js(`[...document.querySelectorAll('.why li')].map(e=>e.textContent)`);
+        assert.equal(why.length, wrong.length);
+        for (const x of wrong) { const t = why.find((y) => y.includes(' ' + x.name)); assert(t && (t.includes(x.no + ' 号') || t.includes('哪张都对不上')), JSON.stringify([x, why])); }
+        assert.doesNotMatch(why.join(), /undefined|「」|null/); if (w === 390) console.log('  ' + why.join(' / '));
       };
       await sealed(); await audit('watch');
       await tap('.card[data-i="2"]'); assert.equal(await js(`getComputedStyle(document.getElementById('pv-send')).display`), 'none', '出题人不能投票'); await tap('[data-act=pv-close]');

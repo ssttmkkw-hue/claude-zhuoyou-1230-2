@@ -140,6 +140,81 @@ test('补牌：牌堆够时每席补一张，末轮后不补', () => {
   assert(g.hands.every((h) => h.length === 4)); assert.equal(g.hands[1][3], 'x1'); assert.equal(g.deck.length, 4); assert.equal(g.speaker, 1);
   g = ok({ ...g, phase: 'reveal' }, 'next'); assert.equal(g.phase, 'over'); assert.equal(g.deck.length, 4);
 });
+const { fit, percentile, decide, explain, seedFor, TASTE } = D.ai;
+const setIoU = (a, b) => { const u = new Set([...a, ...b]).size; return u ? a.filter((x) => b.includes(x)).length / u : 0; };
+const slowFit = (c, l, w) => ['obj', 'act', 'mood'].reduce((n, k, i) => n + w[i] * setIoU(D.cardById[c].tags[k], D.lineById[l].tags[k]), 0);
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+test('贴合度：加权交并比，空并集算零，与另写的算式逐对一致', () => {
+  assert.deepEqual(TASTE.slice(1), [[5, 3, 2], [2, 5, 3], [2, 2, 6]]);
+  for (const w of [[4, 3, 3], ...TASTE.slice(1)]) for (const c of D.CARDS) for (const l of D.LINES) {
+    const n = fit(c.id, l.id, w); assert(Number.isInteger(n)); assert(near(n / 840, slowFit(c.id, l.id, w)));
+  }
+  D.cardById.tmp = { tags: { obj: [], act: ['睡'], mood: [] } }; D.lineById.tmp = { tags: { obj: [], act: ['睡'], mood: [] } };
+  assert.equal(fit('tmp', 'tmp', [4, 3, 3]), 3 * 840); delete D.cardById.tmp; delete D.lineById.tmp;
+});
+test('出题：选中的图句对离 75% 分位最近，且不重复用句', () => {
+  for (let s = 0; s < 300; s++) playAll(s, (g) => {
+    if (g.phase !== 'compose') return;
+    const v = viewFor(g, g.speaker), used = v.history.map((h) => h.line), d = decide(v, seedFor(g, g.speaker));
+    const far = (c, l) => { const o = D.CARDS.filter((x) => x.id !== c); return Math.abs(o.filter((x) => slowFit(x.id, l, [4, 3, 3]) < slowFit(c, l, [4, 3, 3]) - 1e-9).length / o.length - 0.75); };
+    assert(v.hand.includes(d.card) && D.lineById[d.line].cards.includes(d.card) && !used.includes(d.line));
+    for (const c of v.hand) for (const l of D.linesFor(c)) if (!used.includes(l.id)) assert(far(c, l.id) >= far(d.card, d.line) - 1e-9);
+  });
+});
+test('交图与投票：各按本席权重取最高，投票排除自己', () => {
+  for (let s = 0; s < 300; s++) playAll(s, (g) => {
+    if (g.phase !== 'submit' && g.phase !== 'vote') return;
+    for (const seat of pending(g).filter((i) => i)) {
+      const v = viewFor(g, seat), d = decide(v, seedFor(g, seat)), vote = g.phase === 'vote';
+      const cards = vote ? v.options.filter((o) => !o.mine).map((o) => o.card) : v.hand, got = vote ? v.options[d.no].card : d.card;
+      assert(cards.includes(got));
+      for (const c of cards) assert(slowFit(c, v.publicLine, TASTE[seat]) <= slowFit(got, v.publicLine, TASTE[seat]) + 1e-9);
+    }
+  });
+});
+test('对调不可见信息：视图与机器动作都不变', () => {
+  let k = 0;
+  const same = (a, b, seat) => { const v = viewFor(a, seat); assert.deepEqual(v, viewFor(b, seat)); assert.deepEqual(decide(v, seedFor(a, seat)), decide(viewFor(b, seat), seedFor(b, seat))); k++; };
+  for (let s = 0; s < 200; s++) playAll(s, (g) => {
+    if (!pending(g).length) return;
+    for (const seat of [1, 2, 3].filter((i) => pending(g).includes(i))) {
+      const [x, y] = [0, 1, 2, 3].filter((i) => i !== seat), swap = (l) => l.map((e, i) => (i === x ? l[y] : i === y ? l[x] : e));
+      if (g.phase === 'vote') { // 对调两张他人图的作者
+        same(g, { ...g, subs: swap(g.subs), order: g.order.map((a) => (a === x ? y : a === y ? x : a)) }, seat); continue;
+      }
+      const rot = (i) => g.hands[i].map((_, j) => g.hands[i === x ? y : x][j] || g.hands[i][j]); // 换掉两席手牌，张数不变
+      same(g, { ...g, hands: g.hands.map((h, i) => (i === x || i === y ? rot(i) : h)), rng: g.rng ^ 99 }, seat);
+      if (g.phase === 'submit') same(g, { ...g, subs: g.subs.map((c, i) => (i === g.speaker ? g.hands[seat][0] : c)) }, seat); // 换掉说书人的暗图
+    }
+  });
+  assert(k > 2000, String(k));
+});
+test('投票和交图不读取句子的来源图', () => {
+  let g = toVote(41), h = toSubmit(41); const run = () => [1, 2, 3].flatMap((i) => [decide(viewFor(g, i), 5), decide(viewFor(h, i), 5)]), before = run();
+  const kept = D.LINES.map((l) => l.cards); D.LINES.forEach((l) => { l.cards = []; });
+  assert.deepEqual(run(), before); D.LINES.forEach((l, i) => { l.cards = kept[i]; });
+});
+test('误判说明：机器每次错投都有依据，标签真实存在', () => {
+  const seen = {};
+  for (let s = 0; s < 500; s++) for (const h of playAll(s).history) {
+    const ans = h.options.find((o) => o.author === h.speaker).card, L = D.lineById[h.line].tags;
+    for (const seat of [0, 1, 2, 3]) {
+      const m = explain(h, seat);
+      if (h.votes[seat] === null || h.rows[seat].hit) { assert.equal(m, null); continue; }
+      seen[m.why] = (seen[m.why] || 0) + 1; const c = h.options[m.no].card;
+      if (!seat) { assert.equal(m.why, 'guess'); continue; }
+      const a = slowFit(c, h.line, TASTE[seat]), b = slowFit(ans, h.line, TASTE[seat]);
+      if (m.why === 'tie' || m.why === 'blank') { assert(near(a, b)); assert.equal(m.why === 'blank', a === 0); continue; }
+      assert(a > b); assert(m.shared.length);
+      for (const [id, list] of [[c, m.shared], [ans, m.other]]) assert.deepEqual(list, L[m.kind].filter((x) => D.cardById[id].tags[m.kind].includes(x)));
+      assert(setIoU(D.cardById[c].tags[m.kind], L[m.kind]) > setIoU(D.cardById[ans].tags[m.kind], L[m.kind]));
+      assert.equal(m.why === 'more', m.shared.length > m.other.length);
+    }
+  }
+  console.log('  错投原因：', JSON.stringify(seen));
+});
 { const t = { none: 0, some: 0, all: 0 }; for (let s = 0; s < 1000; s++) for (const h of playAll(s).history) t[h.outcome]++;
-  console.log('  占位机器自对局 4000 轮：', JSON.stringify(t)); }
+  console.log('  机器自对局 4000 轮：', JSON.stringify(t)); assert(t.some > t.all && t.some > t.none && t.all < 1000);
+  for (let s = 0, k = 0; k < 1; s++) for (const h of playAll(s).history) for (const i of [1, 2, 3]) { const m = explain(h, i); if (m && m.why === 'more' && !k) { k = 1;
+    console.log(`  示例：种子 ${s} 第 ${h.round} 轮「${D.lineById[h.line].text}」，席位 ${i} 错投 ${m.no + 1} 号`, JSON.stringify(m)); } } }
 console.log(n + ' 项通过');

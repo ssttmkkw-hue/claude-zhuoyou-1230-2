@@ -114,6 +114,10 @@ dialog::backdrop { background: #07131dcc; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .stick { position: sticky; bottom: 0; margin-top: auto; background: var(--night); z-index: 1; }
 
+.reveal h2 { font-size: 18px; margin-top: 14px; }
+.why { list-style: none; padding: 0; margin: 4px 0 8px; font-size: 15px; }
+.why li { padding: 5px 0; text-wrap: pretty; } .why b { margin-right: 8px; color: var(--c); }
+
 /* 终局 */
 .over .ask h1 { font-size: 28px; }
 .over h2 { font-size: 18px; margin: 20px 0 4px; }
@@ -127,7 +131,7 @@ summary::after { content: "展开"; margin-left: auto; flex: none; font-size: 14
 details[open] summary::after { content: "收起"; }
 summary .stamp { flex: none; width: 64px; } summary small { display: block; font-size: 13px; color: var(--mute); }
 summary b { font-family: var(--serif); font-size: 16px; line-height: 1.35; }
-details ul { list-style: none; padding: 0; font-size: 14px; }
+details ul { list-style: none; padding: 0; font-size: 14px; } details li { padding: 3px 0; }
 
 @media (max-height: 600px) {
   .ask { padding: 6px 0; } .ask .note { display: none; }

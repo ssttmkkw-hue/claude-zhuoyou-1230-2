@@ -58,12 +58,29 @@
     else { const v = view(); ({ compose: renderPick, submit: renderPick, vote: renderPick, reveal: renderReveal, over: renderOver })[v.phase](v, moved); }
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
+  const TASTES = X.SEATS.map((s, i) => (s.kind === 'ai' ? `${s.name}看重${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
+  const list = (tags) => `「${tags.join('、')}」`;
+  // 一次错投的原因，与机器投票用的是同一套算式
+  function whyWrong(m) {
+    const n = `${m.no + 1} 号`, kind = m.kind && D.ai.NAME[m.kind];
+    if (m.why === 'guess') return m.shared.length ? `${n}和这句话都有${list(m.shared)}。` : `${n}和这句话没有共同点。`;
+    if (m.why === 'blank') return '哪张都对不上这句话，随手投的。';
+    if (m.why === 'tie') return `${n}和答案一样贴题，随手选了一张。`;
+    if (m.why === 'more') return `${kind}上，${n}对上了${list(m.shared)}，答案${m.other.length ? `只对上${list(m.other)}` : '一个也没对上'}。`;
+    return m.shared.join() === m.other.join() ? `${n}和答案都对上了${list(m.shared)}，但 ${n}的其他${kind}更少，显得更贴题。`
+      : `${n}对上了${list(m.shared)}，答案对上了${list(m.other)}，但 ${n}的其他${kind}更少，显得更贴题。`;
+  }
+  const misses = (h) => X.SEATS.map((_, i) => D.ai.explain(h, i)).filter(Boolean);
+  function rarity(h) {
+    const a = h.options.find((o) => o.author === h.speaker);
+    return `答案图比图库里 ${Math.round(D.ai.percentile(a.card, h.line) * 100)}% 的图更贴这句话。`;
+  }
   function renderHome() {
     app.innerHTML = `<section class="screen home">
       <div><h1>梦境投稿箱</h1><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
       <div class="fan" aria-hidden="true">${stamp('c01', false)}${stamp('c07', false)}</div>
       <div><ol><li>出题人用一句话形容自己的图，其他人各交一张也像这句话的图。</li><li>四张混在一起，猜哪张是出题人的。骗到别人一票，加 1 分。</li><li>全猜中或全没猜中，出题人得 0 分。句子要留一点余地。</li></ol>
-      <p class="note" style="margin-top:8px">一人对三位机器玩家，共 ${D.ROUNDS} 轮，每人出题一次。</p>
+      <p class="note" style="margin-top:8px">一人对三位机器玩家，共 ${D.ROUNDS} 轮，每人出题一次。${TASTES}。</p>
       <div class="bar"><button class="btn main" data-act="start">开始游戏</button></div></div></section>`;
   }
   function seatsHtml(v) {
@@ -88,7 +105,7 @@
     const tag = (i) => (i === on ? '<span class="tag">✓ 拟选</span>' : voting && v.options[i].mine ? '<span class="tag own">你的图</span>' : '');
     const c = COPY[v.phase];
     const chosenText = on < 0 ? '' : v.phase === 'compose' ? `「${text(v.draft.line)}」` : voting ? `投给 ${on + 1} 号` : `交第 ${on + 1} 张`;
-    const idle = v.phase === 'compose' ? '还没有选句子。' : voting ? '点开大图细看，再决定投给谁。' : '点开大图细看，再决定交哪张。';
+    const idle = voting ? '点开大图细看，再决定投给谁。' : `${TASTES}。`;
     app.innerHTML = `<section class="screen">${seatsHtml(v)}
       <div class="ask">${head}</div>
       <div class="hand n${cards.length}">${cards.map((id, i) => `<button class="card${i === on ? ' picked' : ''}" data-act="open" data-i="${i}" aria-label="${label(id, i)}">${stamp(id, false)}${voting ? `<span class="no">${i + 1}</span>` : ''}${tag(i)}</button>`).join('')}</div>
@@ -116,6 +133,8 @@
       ${seatsHtml(v)}
       <div class="hand wide">${h.options.map(card).join('')}</div>
       ${scoreTable(h)}<p class="note">${RULE[h.outcome]}另外，每骗到一票加 1 分。</p>
+      ${misses(h).length ? `<h2>为什么投错</h2><ul class="why">${misses(h).map((m) => `<li><b class="s${m.seat}">${seatName(m.seat)}</b> ${whyWrong(m)}</li>`).join('')}</ul>` : ''}
+      <p class="note">${rarity(h)}</p>
       <div class="bar stick"><button class="btn main" data-act="next">${last ? '看总分' : '下一轮'}</button></div>
       <svg class="wires" aria-hidden="true"></svg></section>`;
     drawWires(moved);
@@ -141,7 +160,7 @@
       <ol class="rank">${rank.map((r) => `<li class="s${r.i}${r.n === top ? ' top' : ''}"><span>第 ${r.place} 名</span><b>${seatName(r.i)}</b><strong>${r.n} 分</strong></li>`).join('')}</ol>
       <h2>本局回看</h2>
       ${v.history.map((h) => { const a = h.options.find((o) => o.author === h.speaker); return `<details><summary>${stamp(a.card)}<span><small>第 ${h.round} 轮，${X.SEATS[h.speaker].name}出题，${h.hits} 人猜中</small><b>「${text(h.line)}」</b></span></summary>
-        <ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${X.SEATS[h.options[n].author].name}的图`}</li>`)).join('')}</ul>${scoreTable(h)}</details>`; }).join('')}
+        <ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${X.SEATS[h.options[n].author].name}的图。${whyWrong(D.ai.explain(h, s))}`}</li>`)).join('')}</ul><p class="note">${rarity(h)}</p>${scoreTable(h)}</details>`; }).join('')}
       <div class="bar stick"><button class="btn ghost" data-act="again">同牌重玩</button><button class="btn main" data-act="new">换一局</button></div></section>`;
   }
 
