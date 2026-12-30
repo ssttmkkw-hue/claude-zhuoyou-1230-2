@@ -46,10 +46,11 @@
         .map((x) => ({ card: x.card, line: x.line, day: /^\d{4}-\d\d-\d\d$/.test(x.day) ? x.day : '' }));
     } catch (e) { return []; }
   }
+  const today = () => { const d = new Date(), two = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
   function putAlbum(l) { try { localStorage.setItem(ALBUM, JSON.stringify(l.slice(0, ALBUM_MAX))); } catch (e) { /* 存不进去就只在本局回看 */ } }
   function clip(h) { // 新的排前面，同图同句只留一张
     if (h.gem === undefined) return;
-    const d = new Date(), two = (n) => String(n).padStart(2, '0'), x = { card: h.options[h.gem].card, line: h.line, day: `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` };
+    const x = { card: h.options[h.gem].card, line: h.line, day: today() };
     putAlbum([x].concat(album().filter((o) => o.card !== x.card || o.line !== x.line)));
   }
 
@@ -157,7 +158,7 @@
     const on = paused && paused.phase !== 'over' ? paused : null;
     app.innerHTML = `<section class="screen home${on ? ' paused' : ''}">
       <div class="head"><h1>梦境投稿箱</h1>${album().length ? `<button class="link" data-act="album">剪贴簿</button>` : ''}<p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
-      <div class="fan" aria-hidden="true">${stamp('c31', false)}${stamp('c18', false)}</div>
+      <div class="fan" aria-hidden="true">${stamp('c62', false)}${stamp('c58', false)}</div>
       <div>${RULES}
       <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>${canSave ? '' : '<p class="note"><b class="warn">浏览器不让保存，本局无法续玩。</b></p>'}
       ${on ? `<div class="bar first"><button class="btn main" data-act="resume">继续${on.mode === 'duo' ? '双人' : '单人'}局第 ${on.round} 轮</button></div>` : ''}
@@ -295,6 +296,7 @@
       : top ? `和你最合拍的是${best.map((x) => n(x.b)).join('、')}，${all} 次机会对上了 ${top} 次。` : '这一局，你和谁都没对上。';
     return `<h2>谁懂谁</h2><p class="bond">${say}</p><ul class="why">${rows.map((x) => x.li).join('')}</ul>`;
   }
+  const posterBtn = (x, back) => `<button class="link" data-act="poster" data-card="${x.card}" data-line="${esc(x.line)}" data-day="${x.day}"${back ? ' data-back="1"' : ''}>做成图片</button>`;
   function renderOver(v) {
     const top = Math.max(...v.scores), wins = seats().map((_, i) => i).filter((i) => v.scores[i] === top);
     const rank = v.scores.map((n, i) => ({ n, i, place: 1 + v.scores.filter((x) => x > n).length })).sort((a, b) => b.n - a.n || a.i - b.i);
@@ -302,7 +304,7 @@
     app.innerHTML = `<section class="screen over"><div class="ask"><h1>${title}</h1></div>
       <ol class="rank">${rank.map((r) => `<li class="s${r.i}${r.n === top ? ' top' : ''}"><span>第 ${r.place} 名</span><b>${seatName(r.i)}</b><strong>${r.n} 分</strong></li>`).join('')}</ol>
       ${bonds(v)}
-      ${v.history.some((h) => h.gem !== undefined) ? `<h2>最妙的联想</h2><ul class="gem-list">${v.history.filter((h) => h.gem !== undefined).map((h) => `<li>${stamp(h.options[h.gem].card)}<span><small>第 ${h.round} 轮，${seats()[h.options[h.gem].author].name}的图</small><b>「${text(h.line)}」</b></span></li>`).join('')}</ul>` : ''}
+      ${v.history.some((h) => h.gem !== undefined) ? `<h2>最妙的联想</h2><ul class="gem-list">${v.history.filter((h) => h.gem !== undefined).map((h) => `<li>${stamp(h.options[h.gem].card)}<span><small>第 ${h.round} 轮，${seats()[h.options[h.gem].author].name}的图</small><b>「${text(h.line)}」</b><span class="ops">${posterBtn({ card: h.options[h.gem].card, line: h.line, day: today() })}</span></span></li>`).join('')}</ul>` : ''}
       <h2>本局回看</h2>
       ${v.history.map((h) => { const a = h.options.find((o) => o.author === h.speaker); return `<details><summary>${stamp(a.card)}<span><small>第 ${h.round} 轮，${seats()[h.speaker].name}出题，${h.hits} 人猜中</small><b>「${text(h.line)}」</b></span></summary>
         <ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${seats()[h.options[n].author].name}的图。${whyWrong(D.ai.explain(h, s, game.mode))}`}</li>`)).join('')}</ul><p class="note">${whyAll(h)}${rarity(h)}</p>${scoreTable(h)}</details>`; }).join('')}
@@ -319,7 +321,7 @@
     preview.classList.toggle('plain', !compose);
     $('pv-title').textContent = numbered ? `${shown + 1} 号，共 ${cards.length} 张` : `第 ${shown + 1} 张，共 ${cards.length} 张`;
     $('pv-art').innerHTML = stamp(id);
-    $('pv-lines').innerHTML = compose ? `<label class="own"><span>自己写一句${v.mode === 'duo' ? '，只有你们懂的也行' : ''}</span><input id="pv-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字" aria-describedby="pv-read"><small id="pv-read" role="status"></small></label>` + D.linesFor(id).map((l) => `<button class="slip" data-act="line" data-line="${l.id}"${used.includes(l.id) ? ' disabled' : ''}><i aria-hidden="true">✓</i><span>${l.text}</span>${used.includes(l.id) ? '<small>本局用过</small>' : ''}</button>`).join('') : `<p class="pv-q">「${phrase(v.publicLine)}」</p>`;
+    $('pv-lines').innerHTML = compose ? `<label class="own"><span>自己写一句${v.mode === 'duo' ? '，只有你们懂的也行' : ''}</span><input id="pv-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字" aria-describedby="pv-read"><small id="pv-read" role="status"></small></label>` + D.linesFor(id).map((l) => `<button class="slip" data-act="line" data-line="${l.id}"${used.includes(l.id) ? ' disabled' : ''}><i aria-hidden="true">✓</i><span>${l.text}</span><small>${used.includes(l.id) ? '本局用过' : D.styleOf(l.id)}</small></button>`).join('') : `<p class="pv-q">「${phrase(v.publicLine)}」</p>`;
     if (compose) { $('pv-lines').setAttribute('role', 'group'); $('pv-lines').setAttribute('aria-label', '自己写一句，或从六句里选'); } else { $('pv-lines').removeAttribute('role'); $('pv-lines').removeAttribute('aria-label'); }
     $('pv-lines').scrollTop = 0;
     // 交图、投票、回看时，大图下方放四张小图对照，点哪张看哪张
@@ -352,7 +354,8 @@
   }
   function step(n) { const c = pool(view()).length; if (c < 2) return; shown = (shown + n + c) % c; renderPreview(); }
 
-  function sheet(title, body, bar) { $('mn-title').textContent = title; $('mn-body').innerHTML = body; $('mn-bar').innerHTML = bar; menuBox.showModal(); $('mn-bar').querySelector('[data-act=menu-close]').focus(); guard(); }
+  function sheet(title, body, bar) { $('mn-title').textContent = title; $('mn-body').innerHTML = body; $('mn-bar').innerHTML = bar; menuBox.showModal(); $('mn-bar').querySelector('[data-act=menu-close],[data-act=album]').focus(); guard(); }
+  let posterUrl = '', posterFile = null;
   const acts = {
     start(b) {
       const mode = b.dataset.mode;
@@ -381,13 +384,30 @@
     },
     demo() { sheet('示范一轮', demo(), '<button class="btn main" data-act="menu-close">知道了</button>'); },
     album() {
+      if (menuBox.open) menuBox.close();
       const l = album();
-      sheet('剪贴簿', l.length ? `<p>你盖过“最妙”章的图和句，只存在这台手机上，最多留 ${ALBUM_MAX} 张。</p><ul class="gem-list">${l.map((x, i) => `<li>${stamp(x.card)}<span><small>${x.day.replace(/-/g, '.')}</small><b>「${text(x.line)}」</b></span><button class="link" data-act="album-del" data-i="${i}">撕下</button></li>`).join('')}</ul>` : '<p>还是空的。揭晓后给喜欢的一张盖章，下一轮就能在这里看到。</p>', '<button class="btn main" data-act="menu-close">合上</button>');
+      sheet('剪贴簿', l.length ? `<p>你盖过“最妙”章的图和句，只存在这台手机上，最多留 ${ALBUM_MAX} 张。</p><ul class="gem-list">${l.map((x, i) => `<li>${stamp(x.card)}<span><small>${x.day.replace(/-/g, '.')}</small><b>「${text(x.line)}」</b><span class="ops">${posterBtn(x, true)}<button class="link" data-act="album-del" data-i="${i}">撕下</button></span></span></li>`).join('')}</ul>` : '<p>还是空的。揭晓后给喜欢的一张盖章，下一轮就能在这里看到。</p>', '<button class="btn main" data-act="menu-close">合上</button>');
       menuBox.scrollTop = 0;
     },
+    // 画成图片：先开弹层再画，画好了才给保存和分享。系统不支持分享就只给保存
+    async poster(b) {
+      const { card, line, day, back } = b.dataset, leave = back ? '<button class="btn ghost" data-act="album">回剪贴簿</button>' : '<button class="btn ghost" data-act="menu-close">关闭</button>';
+      if (menuBox.open) menuBox.close();
+      sheet('做成图片', '<div class="poster" id="poster"></div><p id="poster-note" role="status">正在画……</p>', leave); menuBox.scrollTop = 0;
+      const box = $('poster'), note = $('poster-note'), live = () => box.isConnected && menuBox.open;
+      let made; try { made = await D.poster(card, line, day); } catch (e) { if (live()) note.textContent = '这个浏览器画不出图片，可以截屏留念。'; return; }
+      if (!live()) return;
+      const img = new Image(); img.alt = `${D.cardById[card].alt}。配文：${D.lineOf(line).text}`; img.src = made.src; box.append(img);
+      const file = typeof File === 'function' && new File([made.blob], '梦境投稿箱.png', { type: 'image/png' });
+      let can = false; try { can = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { /* 不支持 */ }
+      if (posterUrl) URL.revokeObjectURL(posterUrl); posterUrl = URL.createObjectURL(made.blob); posterFile = file;
+      $('mn-bar').insertAdjacentHTML('afterbegin', `${can ? '<button class="btn main" data-act="share">分享</button>' : ''}<a class="btn ${can ? 'ghost' : 'main'}" href="${posterUrl}" download="梦境投稿箱.png">保存图片</a>`);
+      note.textContent = '点保存没反应时，长按上面的图也能存。';
+    },
+    share() { navigator.share({ files: [posterFile] }).catch((e) => { if (e.name !== 'AbortError' && $('poster-note')) $('poster-note').textContent = '没能分享出去，先保存图片再发吧。'; }); },
     'album-del'(b) { // 先问一次，再点才撕
       if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '确定撕？'; return; }
-      const l = album(); l.splice(Number(b.dataset.i), 1); putAlbum(l); menuBox.close(); render(); acts.album();
+      const l = album(); l.splice(Number(b.dataset.i), 1); putAlbum(l); render(); acts.album();
     },
     gem(b) { if (send('gem', { no: Number(b.dataset.i) })) { render(); app.querySelectorAll('.gems .thumb')[b.dataset.i].focus({ preventScroll: true }); } },
     take() { me = turn(); guard(); render(true); },

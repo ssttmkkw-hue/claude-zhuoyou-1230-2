@@ -49,6 +49,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const has = (sel) => js(`!!document.querySelector(${JSON.stringify(sel)})`);
     // 分步揭晓：跳到计分。双击最后一票时第二下不应误跳
     const settle = async () => { assert.equal(await has('[data-act=skip]'), true, '没有分步揭晓，或被双击误跳'); await tap('[data-act=skip]'); assert.equal(await has('[data-act=next]'), true); };
+    // 等图片画好：尺寸对、不是空白、下载链接真能取到 PNG
+    const painted = async () => {
+      for (let i = 0; i < 50 && !(await has('#poster img')); i++) await sleep(100);
+      const x = await js(`(async()=>{const i=document.querySelector('#poster img');await i.decode();const c=document.createElement('canvas');c.width=108;c.height=135;const g=c.getContext('2d');g.drawImage(i,0,0,108,135);const d=g.getImageData(15,15,78,78).data,s=new Set();for(let k=0;k<d.length;k+=4)s.add(d[k]>>5<<6|d[k+1]>>5<<3|d[k+2]>>5);
+        const b=await(await fetch(document.querySelector('#mn-bar a').href)).blob();return {w:i.naturalWidth,h:i.naturalHeight,colors:s.size,type:b.type,size:b.size,name:document.querySelector('#mn-bar a').download}})()`);
+      assert.deepEqual([x.w, x.h, x.type, x.name], [1080, 1350, 'image/png', '梦境投稿箱.png']); assert(x.colors > 5 && x.size > 20000, JSON.stringify(x));
+    };
     const count = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 
     // 可达性：可见按钮 ≥44×44、在视口内（句条可滚动）、无重叠遮挡、无横向溢出
@@ -90,7 +97,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.equal(await js(`document.querySelectorAll('.slip').length`), 6);
       assert.equal(await js(`document.querySelectorAll('.slip[aria-pressed=true]').length`), 0, '双击开图不应误选句');
       assert.equal(await js(`document.getElementById('pv-send').disabled`), true);
-      await audit('preview');
+      assert.match(await js(`document.querySelector('.slip small').textContent`), /^(直白|诗意|俏皮|心情|隐喻)$/); await audit('preview');
       for (let i = 0; i < 9; i++) await touch(await at('[data-act=pv-next]'));
       await sleep(400);
       assert.match(await js(`document.getElementById('pv-title').textContent`), /第 3 张/);
@@ -220,12 +227,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await twice('[data-act=next]'); assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 1); assert.match(await js(`document.querySelector('.bond').textContent`), /最合拍|都没对上/); assert.equal(await count('.bond + ul li'), 3);
       { const a = await page(); await reload(); assert.equal(await page(), a, '总分页可刷新回看'); }
       assert.deepEqual((await js(`[...document.querySelectorAll('.rank strong')].map(e=>parseInt(e.textContent))`)), totals.slice().sort((a, b) => b - a));
+      { // 盖过章的能从总分页直接做成图片
+        await tap('[data-act=poster]'); await painted(); await audit('poster'); assert.equal(await count('#mn-bar [data-act=share]'), 0); assert.equal(await count('#mn-bar [data-act=menu-close]'), 1); await tap('#mn-bar [data-act=menu-close]');
+      }
       await tap('summary'); assert.equal(await count('details[open]'), 1, '回看被底部按钮栏挡住'); await audit('over');
       { // 剪贴簿：盖章的跨局留下，坏条目略过，撕下要点两次
         await tap('[data-act=menu]'); await tap('[data-act=home]'); await audit('home-album'); await tap('[data-act=album]'); assert.equal(await count('#mn-body .gem-list li'), 1); await tap('[data-act=menu-close]');
         await js(`(()=>{const k='dream-mailbox-album',l=JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(l.concat([null,{card:'zz',line:'s02'},{card:'c01',line:'s16',day:'<b>'},{card:'c02',line:'w:<b>&的月亮',day:'2026-12-01'}],Array(9).fill({card:'c05',line:'s08'}))))})()`);
         await tap('[data-act=album]'); assert.equal(await count('#mn-body .gem-list li'), 12); assert.match(await js(`document.getElementById('mn-body').textContent`), /「<b>&的月亮」/); assert.equal(await js(`document.getElementById('menu').scrollTop`), 0);
         if (shots) fs.writeFileSync(path.join(shots, tag + '-album.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
+        { // 做成图片：自写句原样画上；支持分享时多一个按钮，取消分享不报错；画到一半关掉、画不出来都不卡住
+          await tap('.gem-list li:nth-child(3) [data-act=poster]'); await painted(); assert.match(await js(`document.querySelector('#poster img').alt`), /配文：<b>&的月亮$/); if (shots && h === 844) fs.writeFileSync(path.join(shots, 'poster.png'), Buffer.from((await js(`document.querySelector('#poster img').src`)).split(',')[1], 'base64'));
+          await tap('#mn-bar [data-act=album]'); assert.equal(await count('#mn-body .gem-list li'), 12);
+          await js(`navigator.canShare=(x)=>x.files[0].type==='image/png';navigator.share=(x)=>{window.sent=x.files[0].size;return Promise.reject(Object.assign(new Error(),{name:window.fail||'AbortError'}))}`);
+          await tap('.gem-list [data-act=poster]'); await painted(); await audit('share'); await tap('[data-act=share]'); assert(await js('window.sent') > 20000); assert.match(await js(`document.getElementById('poster-note').textContent`), /长按/);
+          await js(`window.fail='NotAllowedError'`); await tap('[data-act=share]'); assert.match(await js(`document.getElementById('poster-note').textContent`), /没能分享/); await tap('#mn-bar [data-act=album]');
+          await js(`delete navigator.canShare;delete navigator.share;delete window.sent;delete window.fail;window.real=Dream.poster;Dream.poster=(...a)=>new Promise(r=>setTimeout(()=>r(window.real(...a)),900))`);
+          await tap('.gem-list [data-act=poster]'); await tap('#mn-bar [data-act=album]'); await sleep(1000); assert.equal(await count('#menu img, #menu a'), 0); assert.equal(await count('#mn-body .gem-list li'), 12);
+          await js(`Dream.poster=()=>Promise.reject(new Error('x'))`); await tap('.gem-list [data-act=poster]'); assert.match(await js(`document.getElementById('poster-note').textContent`), /截屏/); await tap('#mn-bar [data-act=album]'); await js(`Dream.poster=window.real;delete window.real`);
+        }
         await tap('[data-act=album-del]'); assert.equal(await count('#mn-body .gem-list li'), 12); await tap('[data-act=album-del]'); assert.equal(await count('#mn-body .gem-list li'), 11); await tap('[data-act=menu-close]');
         await tap('[data-mode=solo]'); assert.equal(await labels(), hand, '同种子重开');
       }
@@ -385,10 +405,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     assert.deepEqual(lost, [], '服务器收到无效请求');
     assert.equal(problems.join('\n'), '', '控制台');
-    assert.deepEqual(requests.filter((u) => !u.startsWith(base) && !u.startsWith('data:')), [], '站外请求');
+    assert.deepEqual(requests.filter((u) => !u.startsWith(base) && !/^(data|blob):/.test(u)), [], '站外请求');
     console.log('✓ 控制台无报错，请求 ' + requests.length + ' 次且全部在本站子路径');
     if (shots) { // 图卡总览
-      await cdp('Emulation.setDeviceMetricsOverride', { width: 1240, height: 1092, deviceScaleFactor: 1, mobile: false });
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1240, height: 1250, deviceScaleFactor: 1, mobile: false });
       await js(`document.body.innerHTML='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;width:1240px">'+Dream.CARDS.map(c=>Dream.drawCard(c.id)).join('')+'</div>'`);
       fs.writeFileSync(path.join(shots, 'cards.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
     }
