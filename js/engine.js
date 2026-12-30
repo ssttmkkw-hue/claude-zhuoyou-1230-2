@@ -42,10 +42,14 @@
 
   const HAND = 4, EMPTY = () => [null, null, null, null];
 
-  function newGame(seed, gameId, mode, names, rounds) {
+  // team：双人局里甲乙一队，合计分对阿灯和石头的合计分。计分规则不变
+  const TEAMS = [[0, 2], [1, 3]], sides = (scores) => TEAMS.map((t) => t.reduce((n, i) => n + scores[i], 0));
+  const kindOf = (st) => (st.team ? 'team' : st.mode);
+
+  function newGame(seed, gameId, mode, names, rounds, team) {
     seed = seed >>> 0;
     const r = shuffle(D.CARDS.map((c) => c.id), seed);
-    return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, {
+    return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, mode === 'duo' && team ? { team: true } : {}, {
       gameId: gameId || 'g' + seed.toString(36), seed, mode: mode === 'duo' ? 'duo' : 'solo', rng: r.rng,
       round: 1, rounds: D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
@@ -81,8 +85,8 @@
     return { outcome, hits, rows };
   }
 
-  /* 这句话能不能配这张图。题库句看关联；自写句在双人局随便写，单人局至少一个词要和图沾边，
-     否则三个机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
+  /* 这句话能不能配这张图。题库句看关联；自写句在双人对战局随便写，单人局和合作局（team）至少一个词要和图沾边，
+     否则机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
   const touches = (card, line) => ['obj', 'act', 'mood'].flatMap((k) => line.tags[k].filter((x) => D.cardById[card].tags[k].includes(x)));
   function fits(mode, card, id) {
     const l = D.lineOf(id);
@@ -138,7 +142,7 @@
         }
         if (!st.hands[a.seat].includes(a.card)) return no('not-in-hand');
         if (st.phase === 'submit') return done({ drafts: put(st.drafts, { card: a.card }) });
-        if (!fits(st.mode, a.card, a.line)) return no('line-mismatch');
+        if (!fits(kindOf(st), a.card, a.line)) return no('line-mismatch');
         if (st.history.some((h) => h.line === a.line)) return no('line-used'); // 一局里每句只用一次
         return done({ drafts: put(st.drafts, { card: a.card, line: a.line }) });
       }
@@ -198,6 +202,7 @@
       const size = x.deck.length + 16 + 4 * (x.round - 1); need(D.DECKS.includes(size)); // 开局时图库有多少张，就按那时的图核对
       const ids = D.CARDS.slice(0, size).map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
       need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
+      need(x.team === undefined || (x.team === true && x.mode === 'duo')); const kind = kindOf(x);
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
       const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
       need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));
@@ -206,12 +211,12 @@
       const played = x.history.slice(0, x.round - 1).flatMap((h) => h.options.map((o) => o.card));
       need(sameSet([...x.hands.flat(), ...x.deck, ...x.subs.filter((c) => c !== null), ...played], ids));
       four.forEach((i) => need(x.hands[i].length + (x.subs[i] === null ? 0 : 1) === HAND));
-      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : x.subs[x.speaker] !== null && known(x.mode, x.line));
+      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : x.subs[x.speaker] !== null && known(kind, x.line));
       need(drawn ? sameSet(x.order, four) && x.subs.every((c) => c !== null) : x.order === null && x.votes.every((v) => v === null));
       x.votes.forEach((v, i) => need(v === null ? !settled || i === x.speaker : four.includes(v) && i !== x.speaker && x.order[v] !== i));
       let total = [0, 0, 0, 0];
       const history = x.history.map((h, k) => {
-        need(h.round === k + 1 && h.speaker === k % 4 && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]) && known(x.mode, h.line));
+        need(h.round === k + 1 && h.speaker === k % 4 && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]) && known(kind, h.line));
         h.votes.forEach((v, i) => need(i === h.speaker ? v === null : four.includes(v) && h.options[v].author !== i));
         const res = score(h.speaker, h.votes.map((v) => (v === null ? null : h.options[v].author)));
         total = total.map((n, i) => n + res.rows[i].total);
@@ -231,5 +236,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { bond, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
+  D.engine = { bond, sides, kindOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
 })(typeof window !== 'undefined' ? window : globalThis);

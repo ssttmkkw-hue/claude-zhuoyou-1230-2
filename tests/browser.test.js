@@ -339,6 +339,40 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await cdp('Emulation.setEmulatedMedia', { features: [] }); assert.equal(await js(`document.querySelector('[data-act=next]').textContent`), '看总分'); await tap('[data-act=next]'); assert.equal(await count('details'), 4); assert.match(await js(`document.querySelector('.bond').textContent`), /2 次机会|都没对上/); await audit('over');
       await tap('[data-act=again]'); assert.equal(await js(`JSON.parse(localStorage.getItem('${KEY}')).rounds`), 4); await size(390, 844); console.log('✓ 四轮快速局');
     }
+    { // 合作局：开局时选两人一队；合计比分、配合点评逐轮核对；回看、重玩仍是合作局
+      tag = 'team'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-n="4"]'); await tap('[data-mode=duo]');
+      assert.equal(await js(`document.querySelector('[data-act=team][aria-pressed=true]').dataset.n`), '0'); const before = await js(`document.getElementById('team-note').textContent`);
+      await js(`document.getElementById('name-0').value='小明同学';document.getElementById('name-1').value='外婆家的'`); await tap('[data-act=team][data-n="1"]'); assert.equal(await js(`document.getElementById('name-0').value`), '小明同学', '切换赢法不应清掉称呼');
+      assert.notEqual(await js(`document.getElementById('team-note').textContent`), before); await audit('names'); await tap('#mn-bar [data-act=start]');
+      const vote = async () => { const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await tap(`.card[data-i="${(o + 1) % 4}"]`); await tap('#pv-send'); };
+      for (let i = 1; i <= 4; i++) {
+        const said = i % 2 === 1; assert.match(await page(), /你们和机器 \d+ 比 \d+/); if (i === 1) await audit('cover'); await tap('[data-act=take]');
+        if (said) { // 出题：不沾边的自写句不给投
+          await tap('.card'); await tap('#pv-own'); await cdp('Input.insertText', { text: '星期二' }); await sleep(80); assert.equal(await js(`document.getElementById('pv-send').disabled`), true); assert.match(await js(`document.getElementById('pv-read').textContent`), /再加个词/);
+          await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=take]'); await tap('.card'); await tap('#pv-send'); await vote();
+        } else { await tap('.card'); await tap('#pv-send'); await tap('[data-act=take]'); await tap('.card'); await tap('#pv-send'); await vote(); await tap('[data-act=take]'); await vote(); }
+        await settle(); await audit('reveal-' + i);
+        const x = await js(`(()=>{const h=JSON.parse(localStorage.getItem('${KEY}')).history.at(-1);return {h,sum:[...document.querySelectorAll('.sum b')].map(e=>Number(e.textContent)),say:document.querySelector('.team-say').textContent}})()`), hit = (k) => x.h.votes[k] !== null && x.h.options[x.h.votes[k]].author === x.h.speaker;
+        assert.deepEqual(x.sum, [x.h.scores[0] + x.h.scores[2], x.h.scores[1] + x.h.scores[3]]); assert.doesNotMatch(x.say, /undefined|NaN/); if (said) assert.equal(/看懂了/.test(x.say.split('，')[0]) && !/^机器/.test(x.say), hit(i === 1 ? 2 : 0), x.say);
+        if (i === 2) { await cdp('Page.reload'); await sleep(600); assert.deepEqual(await js(`[...document.querySelectorAll('.sum b')].map(e=>Number(e.textContent))`), x.sum); }
+        await tap('[data-act=next]');
+      }
+      const two = await js(`[...document.querySelectorAll('.sides strong')].map(e=>parseInt(e.textContent))`), h1 = await js(`document.querySelector('h1').textContent`); assert.match(h1, two[0] > two[1] ? /^小明同学和外婆家的赢了机器$/ : two[0] < two[1] ? /机器赢了/ : /打平/); assert.equal(await count('.rank li'), 6); await audit('over');
+      await tap('[data-act=again]'); assert.equal(await js(`JSON.parse(localStorage.getItem('${KEY}')).team`), true); await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('mn-body').textContent`), /两人的分加在一起/); await audit('menu'); await tap('[data-act=home]'); assert.match(await page(), /继续双人合作局第 1 轮/);
+      await tap('[data-mode=duo]'); assert.equal(await js(`document.querySelector('[data-act=team][aria-pressed=true]').dataset.n`), '1', '记住上次的赢法'); await tap('[data-act=menu-close]'); await size(390, 844); console.log('✓ 双人合作局');
+    }
+    { // 音效：点按后才建立音频，各环节真的有声波输出；关掉后不再发声并记住；没有音频接口也照常玩
+      tag = 'sound'; const probe = `(()=>{const A=window.AudioContext;window.made=0;window.starts=[];window.AudioContext=class extends A{constructor(){super();window.made++;window.ctx=this}};for(const T of [OscillatorNode,AudioBufferSourceNode]){const f=T.prototype.start;T.prototype.start=function(t){window.starts.push(t-window.ctx.currentTime);return f.call(this,t)}}})()`;
+      const p1 = (await cdp('Page.addScriptToEvaluateOnNewDocument', { source: probe })).identifier; await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600);
+      const heard = async () => { const n = await js('window.starts.splice(0).map(x=>+x.toFixed(2))'); return n; };
+      assert.equal(await js('window.made'), 0); await tap('[data-mode=solo]'); await tap('.card'); await tap('.slip'); await tap('#pv-send'); assert.equal((await heard()).length, 0, '翻看不出声'); await tap('#confirm [data-act=lock]'); assert((await heard()).length > 0); assert.equal(await js('window.made+window.ctx.state'), '1running');
+      const level = await js(`(async()=>{const c=window.ctx,n=c.createAnalyser(),real=AudioNode.prototype.connect;AudioNode.prototype.connect=function(d,...a){if(this instanceof GainNode)real.call(this,n);return real.call(this,d,...a)};Dream.sound.play('good');AudioNode.prototype.connect=real;let m=0;const d=new Float32Array(n.fftSize);for(let i=0;i<12;i++){await new Promise(r=>setTimeout(r,30));n.getFloatTimeDomainData(d);for(const x of d)m=Math.max(m,Math.abs(x))}return m})()`); assert(level > 0.02 && level <= 1, '声波幅度 ' + level); await heard();
+      await tap('[data-act=open-votes]'); const v = await heard(); assert.equal(v.length, 3, '三票三声'); assert(v[0] < v[1] && v[1] < v[2]); await tap('[data-act=skip]'); assert((await heard()).length > 0); await tap('.gems .thumb'); assert((await heard()).length > 0); await tap('.gems .thumb'); assert.equal((await heard()).length, 0, '撤章不出声');
+      await tap('[data-act=menu]'); await audit('menu'); await tap('[data-act=sound]'); assert.equal(await js(`document.querySelector('#menu [data-act=sound]').textContent`), '声音关'); await tap('[data-act=menu-close]'); await tap('[data-act=next]'); await tap('.card'); await tap('#pv-send'); assert.equal((await heard()).length, 0);
+      await cdp('Page.reload'); await sleep(600); await tap('[data-act=menu]'); await tap('[data-act=home]'); assert.equal(await js(`document.querySelector('.tools [data-act=sound]').textContent`), '声音关', '刷新后仍记得'); await tap('[data-act=sound]'); assert((await heard()).length > 0, '打开时给一声'); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: p1 });
+      const p2 = (await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'delete window.AudioContext;delete window.webkitAudioContext' })).identifier; await cdp('Page.reload'); await sleep(600); await tap('[data-act=resume],.card').catch(() => {}); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: p2 });
+      assert.equal(await js(`typeof AudioContext`), 'undefined'); await js(`Dream.sound.play('good')`); console.log('✓ 音效');
+    }
     { // 四字称呼加 20 字自写句，最窄屏下不撑破
       tag = 'long'; const D = globalThis.Dream, E = D.engine; await size(320, 568);
       let g = E.newGame(5, 'long', 'duo', ['小明同学', '外婆家的']); const go = (type, x) => { const r = E.act(g, { type, seat: 0, gameId: g.gameId, seq: g.seq, ...x }); assert(r.ok, r.error); g = r.state; };
@@ -408,7 +442,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.deepEqual(requests.filter((u) => !u.startsWith(base) && !/^(data|blob):/.test(u)), [], '站外请求');
     console.log('✓ 控制台无报错，请求 ' + requests.length + ' 次且全部在本站子路径');
     if (shots) { // 图卡总览
-      await cdp('Emulation.setDeviceMetricsOverride', { width: 1240, height: 1250, deviceScaleFactor: 1, mobile: false });
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1240, height: 1400, deviceScaleFactor: 1, mobile: false });
       await js(`document.body.innerHTML='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;width:1240px">'+Dream.CARDS.map(c=>Dream.drawCard(c.id)).join('')+'</div>'`);
       fs.writeFileSync(path.join(shots, 'cards.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
     }
