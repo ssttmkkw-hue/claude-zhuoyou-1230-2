@@ -47,6 +47,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const key = async (k, c) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: c, ...(k === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); await sleep(400); };
     const open = (d) => js(`document.getElementById('${d}').open`);
     const has = (sel) => js(`!!document.querySelector(${JSON.stringify(sel)})`);
+    // 分步揭晓：跳到计分。双击最后一票时第二下不应误跳
+    const settle = async () => { assert.equal(await has('[data-act=skip]'), true, '没有分步揭晓，或被双击误跳'); await tap('[data-act=skip]'); assert.equal(await has('[data-act=next]'), true); };
     const count = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 
     // 可达性：可见按钮 ≥44×44、在视口内（句条可滚动）、无重叠遮挡、无横向溢出
@@ -162,7 +164,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sealed(); await audit('watch');
       { const a = await labels(); await reload(); assert.equal(await labels(), a, '刷新后牌面顺序不变'); assert.equal(await has('[data-act=open-votes]'), true, '刷新不会替人揭票'); }
       await tap('.card[data-i="2"]'); assert.equal(await js(`getComputedStyle(document.getElementById('pv-send')).display`), 'none', '出题人不能投票'); await tap('[data-act=pv-close]');
-      await twice('[data-act=open-votes]'); assert.equal(await open('preview'), false); await sleep(1500);
+      await twice('[data-act=open-votes]'); assert.equal(await open('preview'), false);
+      { // 完整看一遍分步揭晓：亮票时页面里没有作者和答案，总分不变；翻答案；计分
+        const state = () => js(`({skip:!!document.querySelector('[data-act=skip]'),next:!!document.querySelector('[data-act=next]'),h:document.querySelector('h1').textContent,tags:document.querySelectorAll('.card .tag').length,html:document.getElementById('app').innerHTML,y:[...document.querySelectorAll('.card')].map(c=>c.offsetTop).join(),focus:document.activeElement.tagName})`);
+        const until = async (f) => { for (let i = 0; i < 80; i++) { const x = await state(); if (f(x)) return x; await sleep(50); } throw new Error(tag + ' 揭晓没有走到下一步'); };
+        const a = await state(); assert.equal(a.h, '票投完了'); assert.equal(a.tags, 0); assert.doesNotMatch(a.html, /答案|class="score"/); assert.equal((a.html.match(/0 分 /g) || []).length, 4); await audit('act-votes');
+        const b = await until((x) => x.tags); assert.match(b.h, /^答案是 [1-4] 号$/); assert.equal(b.next, false); assert.equal(b.y, a.y, '翻答案时图跳动'); await audit('act-answer');
+        const c = await until((x) => x.next); assert.equal(c.y, a.y, '计分时图跳动'); assert.notEqual(c.focus, 'BODY', '焦点丢失');
+        await touch(await at('[data-act=next]')); await sleep(100); assert.equal(await has('.score'), true, '想点“直接看得分”却跳过了整页'); await sleep(700);
+      }
       await audit('reveal-1'); await checkReveal(0);
       if (shots) { await js(`scrollTo(0,1e5)`); fs.writeFileSync(path.join(shots, tag + '-reveal-end.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
 
@@ -178,11 +188,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           { // 这次用自写句走完一轮
             const word = await js(`(()=>{const g=JSON.parse(localStorage.getItem('dream-mailbox-1'));return Dream.cardById[g.hands[0][0]].tags.obj[0]})()`); await tap('#pv-own'); await cdp('Input.insertText', { text: '它还记得' + word }); await sleep(80); await quick('#pv-send', '#confirm [data-act=lock]'); assert((await page()).includes('它还记得' + word));
           } await sealed();
-          await tap('[data-act=open-votes]'); await sleep(1500); await checkReveal(0); continue;
+          await tap('[data-act=open-votes]'); await settle(); await checkReveal(0); continue;
         }
         assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已交/g).length, 2, '机器已先暗交');
         await audit('submit-' + r);
-        if (r === 6) { await quick('.card[data-i="0"]', '#pv-send'); assert.equal(await open('preview'), false, '快速点击丢失'); await sealed(); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await quick(`.card[data-i="${(o + 1) % 4}"]`, '#pv-send'); await sleep(1300); await checkReveal(1); continue; }
+        if (r === 6) { await quick('.card[data-i="0"]', '#pv-send'); assert.equal(await open('preview'), false, '快速点击丢失'); await sealed(); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await quick(`.card[data-i="${(o + 1) % 4}"]`, '#pv-send'); await settle(); await checkReveal(1); continue; }
         const go = w === 320 && r === 3 ? enter : tap; // 窄屏第 3 轮全程键盘
         await go('.card'); await audit('submit-big-' + r);
         if (r === 2) { // 看过的那张成为拟选，可取消再改选
@@ -202,7 +212,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const pick = (own + 1) % 4 + 1;
         assert.equal(await js(`document.getElementById('pv-send').textContent`), `确认投给 ${pick} 号`);
         if (go === tap) await twice('#pv-send'); else await go('#pv-send');
-        await sleep(1500); await audit('reveal-' + r); await checkReveal((r - 1) % 4);
+        await settle(); await audit('reveal-' + r); await checkReveal((r - 1) % 4);
         if (r === 3) { const a = await page(); await reload(); assert.equal(await page(), a, '揭晓后刷新不重复计分'); }
         assert.match(await js(`document.querySelectorAll('.card')[${pick - 1}].getAttribute('aria-label')`), /得票：你/);
       }
@@ -226,6 +236,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await fresh(); await tap('[data-mode=duo]'); await audit('names'); await js(`document.getElementById('name-0').value='';document.getElementById('name-1').value='乙'`); await twice('#mn-bar [data-act=start]'); totals = [0, 0, 0, 0]; NAMES = ['甲', '阿灯', '乙', '石头'];
       const cover = async (who, job) => {
         assert.equal(await js(`document.querySelector('h1').textContent`), '请把手机交给' + who); assert((await page()).includes(`我是${who}，开始${job}`));
+        assert.deepEqual(await js(`[...document.querySelectorAll('dialog[open],.card,.stamp')].map(e=>e.id||e.className)`), [], '遮屏时还开着弹层或留着图');
         assert.equal(await js(`document.querySelectorAll('dialog[open],.card,.stamp').length+document.getElementById('pv-art').innerHTML.length+document.getElementById('pv-lines').innerHTML.length+document.getElementById('pv-strip').innerHTML.length+document.getElementById('cf-art').innerHTML.length+document.getElementById('cf-line').innerHTML.length`), 0, '遮屏残留私密内容');
         assert.doesNotMatch(await js(`document.getElementById('app').innerHTML`), /「|aria-label="[^"]*张：/);
       };
@@ -257,7 +268,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           if (r === 2) { await reload(); await cover('甲', '投票'); await take(); await voteOther(); await cover('乙', '投票'); await take(); await voteOther(); }
           else { await voteOther(); await cover('甲', '投票'); await take(); await voteOther(); }
         }
-        await sleep(1300); await checkReveal(sp); if (r < 3) {
+        await settle(); await checkReveal(sp); if (r < 3) {
           if (r === 1) assert.match(await page(), /机器从这句话里认出了「月、楼、等、归、怀念」/); assert.equal(await count('.gems .thumb'), 4);
           await tap('.gems [data-i="1"]'); await tap('.gems [data-i="2"]'); assert.equal(await count('.gems [aria-pressed=true]'), 1); await audit('duo-reveal-' + r);
           if (shots) { await js(`document.querySelector('.gems').scrollIntoView({block:'center'})`); fs.writeFileSync(path.join(shots, tag + '-talk.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
@@ -297,6 +308,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         assert(E.restore(h)); await put(g); const a = await seen(); await put(h); assert.equal(await count('.card'), 4); assert.deepEqual(await seen(), a, '作者身份影响了画面，种子 ' + s); pairs++;
       }
       console.log('✓ 作者泄漏：6 组对调，整页与大图逐字相同');
+    }
+    { // 快速局：选四轮，记住选择，走到总分；途中刷新直接亮完，减少动态效果时不分步
+      tag = 'quick'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600);
+      assert.equal(await js(`document.querySelector('[data-act=rounds][aria-pressed=true]').dataset.n`), '8'); await tap('[data-n="4"]'); assert.equal(await count('[data-act=rounds][aria-pressed=true]'), 1); await audit('home');
+      await cdp('Page.reload'); await sleep(600); assert.equal(await js(`document.querySelector('[data-act=rounds][aria-pressed=true]').dataset.n`), '4'); await tap('[data-mode=solo]'); assert.match(await js(`document.querySelector('.note').textContent`), /共 4 轮/);
+      await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); assert.equal(await has('[data-act=skip]'), true); await cdp('Page.reload'); await sleep(600); assert.equal(await count('.score'), 1, '揭晓途中刷新应直接亮完');
+      await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      for (let i = 2; i <= 4; i++) { await tap('[data-act=next]'); await tap('.card'); await tap('#pv-send'); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await tap(`.card[data-i="${(o + 1) % 4}"]`); await tap('#pv-send'); assert.equal(await count('.score'), 1); }
+      await cdp('Emulation.setEmulatedMedia', { features: [] }); assert.equal(await js(`document.querySelector('[data-act=next]').textContent`), '看总分'); await tap('[data-act=next]'); assert.equal(await count('details'), 4); assert.match(await js(`document.querySelector('.bond').textContent`), /2 次机会|都没对上/); await audit('over');
+      await tap('[data-act=again]'); assert.equal(await js(`JSON.parse(localStorage.getItem('${KEY}')).rounds`), 4); await size(390, 844); console.log('✓ 四轮快速局');
     }
     { // 四字称呼加 20 字自写句，最窄屏下不撑破
       tag = 'long'; const D = globalThis.Dream, E = D.engine; await size(320, 568);
@@ -345,7 +366,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.equal(await js(`getComputedStyle(document.querySelector('.screen')).paddingTop`), 10 + top + 'px', '安全区模拟未生效');
       await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600);
       await look('home'); await tap('[data-mode=solo]'); await look('hand'); await tap('.card'); await look('preview'); await tap('.slip'); await tap('[data-act=pv-close]'); await look('drafted');
-      await tap('[data-act=ask]'); await look('confirm'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await sleep(1300); await look('reveal'); await tap('[data-act=next]'); await look('submit');
+      await tap('[data-act=ask]'); await look('confirm'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await settle(); await look('reveal'); await tap('[data-act=next]'); await look('submit');
       await tap('.card'); await look('big'); await tap('#pv-send'); await look('vote'); console.log('✓ ' + tag);
     }
     { // 离线缓存：关掉服务器后重新打开也能玩；发布新版后换新，旧版缓存清掉，别的项目的缓存不动
@@ -354,7 +375,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const ready = () => js(`navigator.serviceWorker.ready.then(()=>caches.keys())`), close = () => new Promise((r) => { server.close(r); server.closeAllConnections(); });
       const version = () => js(`document.querySelector('script[src]').getAttribute('src').split('=')[1]`), now = Number(await version());
       await js(`localStorage.clear();caches.open('other-project')`); await go(); assert.deepEqual((await ready()).sort(), ['dream-mailbox-' + now, 'other-project']);
-      const play = async () => { await tap('[data-mode=solo]'); await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await sleep(1300); assert.equal(await count('.score tbody tr'), 4); await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('menu').innerText`), /断网也能打开/); await audit('menu'); await tap('[data-act=menu-close]'); };
+      const play = async () => { await tap('[data-mode=solo]'); await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await settle(); assert.equal(await count('.score tbody tr'), 4); await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('menu').innerText`), /断网也能打开/); await audit('menu'); await tap('[data-act=menu-close]'); };
       await close(); await go(); await play(); await go(); assert.equal(await count('.score tbody tr'), 4, '断网重开后接着玩');
       release = (p, b) => (/index\.html$|sw\.js$/.test(p) ? String(b).replaceAll('?v=' + now, '?v=' + (now + 1)).replace('VERSION = ' + now, 'VERSION = ' + (now + 1)) : b);
       await new Promise((r) => server.listen(port, '127.0.0.1', r)); await go(); assert.equal(Number(await version()), now + 1, '联网时立刻用新版'); assert.equal(await count('.score tbody tr'), 4, '换版后存档仍在'); await sleep(1500);
@@ -367,7 +388,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.deepEqual(requests.filter((u) => !u.startsWith(base) && !u.startsWith('data:')), [], '站外请求');
     console.log('✓ 控制台无报错，请求 ' + requests.length + ' 次且全部在本站子路径');
     if (shots) { // 图卡总览
-      await cdp('Emulation.setDeviceMetricsOverride', { width: 1240, height: 936, deviceScaleFactor: 1, mobile: false });
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1240, height: 1092, deviceScaleFactor: 1, mobile: false });
       await js(`document.body.innerHTML='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;width:1240px">'+Dream.CARDS.map(c=>Dream.drawCard(c.id)).join('')+'</div>'`);
       fs.writeFileSync(path.join(shots, 'cards.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
     }

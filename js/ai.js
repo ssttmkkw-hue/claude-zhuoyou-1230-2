@@ -5,8 +5,8 @@
   const D = root.Dream, X = D.engine;
   const KINDS = ['obj', 'act', 'mood'], NAME = { obj: '物件', act: '动作', mood: '气氛' };
   const EVEN = [4, 3, 3], BAND = [0.8, 0.94];
-  // 按席位：权重依次对应物件、动作、气氛。真人席不用偏好（双人局的第三席也是真人）。
-  const TASTE = [null, [5, 2, 3], [2, 5, 3], [3, 2, 5]];
+  // 按席位：权重依次对应物件、动作、气氛。阿灯几乎不看气氛，石头几乎不看动作，两人才不会总投同一张。真人席不用偏好（双人局的第三席也是真人）。
+  const TASTE = [null, [6, 5, 1], [2, 5, 3], [4, 1, 5]];
   const UNIT = 840; // 1 到 8 的公倍数：每组并集不超过 8 个标签时贴合度恒为整数，同分判断不受浮点误差影响
 
   const both = (card, line, k) => D.lineOf(line).tags[k].filter((x) => D.cardById[card].tags[k].includes(x));

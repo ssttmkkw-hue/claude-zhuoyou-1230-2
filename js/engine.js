@@ -42,12 +42,12 @@
 
   const HAND = 4, EMPTY = () => [null, null, null, null];
 
-  function newGame(seed, gameId, mode, names) {
+  function newGame(seed, gameId, mode, names, rounds) {
     seed = seed >>> 0;
     const r = shuffle(D.CARDS.map((c) => c.id), seed);
     return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, {
       gameId: gameId || 'g' + seed.toString(36), seed, mode: mode === 'duo' ? 'duo' : 'solo', rng: r.rng,
-      round: 1, rounds: D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
+      round: 1, rounds: D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
       drafts: EMPTY(), line: null, subs: EMPTY(), // subs[席位] = 图号
       order: null,       // order[牌面编号] = 作者席位，揭晓前只有裁判知道
@@ -195,14 +195,14 @@
     try {
       const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
       const need = (c) => { if (!c) throw new Error('存档无效'); };
-      const ids = D.CARDS.map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
-      need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && x.rounds === D.ROUNDS);
+      const size = x.deck.length + 16 + 4 * (x.round - 1); need(D.DECKS.includes(size)); // 开局时图库有多少张，就按那时的图核对
+      const ids = D.CARDS.slice(0, size).map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
+      need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
       const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
       need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));
       for (const k of ['hands', 'drafts', 'subs', 'votes', 'scores']) need(Array.isArray(x[k]) && x[k].length === 4);
-      need(x.deck.length === ids.length - 16 - 4 * (x.round - 1));
-      // 48 张图不多不少：手牌、牌堆、本轮已交、往轮用过
+      // 整副图不多不少：手牌、牌堆、本轮已交、往轮用过
       const played = x.history.slice(0, x.round - 1).flatMap((h) => h.options.map((o) => o.card));
       need(sameSet([...x.hands.flat(), ...x.deck, ...x.subs.filter((c) => c !== null), ...played], ids));
       four.forEach((i) => need(x.hands[i].length + (x.subs[i] === null ? 0 : 1) === HAND));

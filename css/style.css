@@ -44,6 +44,10 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .home ol { padding-left: 1.4em; font-size: 15px; }
 .home li + li { margin-top: 2px; }
 
+.length { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--line); }
+.length button { min-height: 44px; padding: 4px; font-size: 14px; color: var(--mute); border-radius: 6px; } .length b { font-size: 16px; }
+.length [aria-pressed=true] { background: var(--paper); color: var(--ink); }
+
 .bar.first { padding-bottom: 0; }
 .warn { color: var(--gold); font-weight: 600; }
 .menu { flex: none; width: 68px; }
@@ -157,7 +161,9 @@ input::placeholder { color: #5f6b75; }
 .card .tag.own { background: var(--ink); }
 
 /* 揭晓 */
-.fooled { font-size: 15px; margin-top: 4px; } .seats li.me { background: rgba(255, 255, 255, .16); border-radius: 6px 6px 0 0; }
+.fooled { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 8px 12px; background: var(--paper); color: var(--ink); font: 700 17px/1.4 var(--serif); }
+.fooled b { flex: none; padding: 0 6px; background: var(--ink); color: var(--c); } .fooled strong { margin-left: auto; color: var(--red); font-size: 22px; line-height: 1; }
+.seats li.me { background: rgba(255, 255, 255, .16); border-radius: 6px 6px 0 0; }
 .reveal, .over { position: relative; }
 /* 底部按钮栏是固定的，聚焦或滚动到某项时给它让出位置 */
 .reveal .card, .reveal .thumb, .over summary { scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); }
@@ -168,6 +174,7 @@ input::placeholder { color: #5f6b75; }
 .votes { position: absolute; top: -7px; left: 0; right: 0; display: flex; justify-content: center; gap: 6px; }
 .votes i { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); border: 2px solid var(--c); color: var(--c); font: 700 13px/22px system-ui; text-align: center; }
 .wires { position: absolute; inset: 0; pointer-events: none; }
+.wires .miss { opacity: .35; }
 .wires path { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-linecap: round; }
 .score { width: 100%; margin: 14px 0 8px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .score th, .score td { padding: 6px 2px; text-align: right; font-weight: 400; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -208,9 +215,10 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
   .mini .stamp { padding: 4px; background: var(--red); }
   .ask .note { margin-top: 4px; }
 }
+@media (max-height: 680px) { .home .fan { min-height: 180px; } }
 @media (max-height: 600px) {
   .ask { padding: 6px 0; } .ask .note { display: none; }
-  .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 140px; }
+  .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 126px; }
   .home .fan .stamp { width: 100px; }
   .home.paused ol { display: none; }
   .pv-art { width: min(100%, 44dvh); }
@@ -218,6 +226,12 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
 @media (prefers-reduced-motion: no-preference) {
   .wires .go { stroke-dasharray: 1; stroke-dashoffset: 1; animation: wire .4s ease-out forwards; }
   @keyframes wire { to { stroke-dashoffset: 0; } }
+  .act0 .votes i { animation: pop .3s ease-out both; }
+  .act1 .picked { animation: turn .5s ease-out; }
+  .act1 .tag { animation: pop .3s .2s ease-out both; }
+  .fooled { animation: pop .35s ease-out; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } }
+  @keyframes turn { 40% { transform: rotateY(90deg) scale(1.04); } }
   .sheet[open] { animation: up .18s ease-out; }
   @keyframes up { from { transform: translateY(30px); opacity: .4; } }
 }
