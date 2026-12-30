@@ -106,7 +106,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         }
         await tap('[data-act=dl-next]'); assert.match(await say(), /今天猜中 2 封/); await audit('daily-over'); assert.equal(await count('.gem-list li'), 3); assert.deepEqual(await js(`[...document.querySelectorAll('.tally dd')].map(e=>e.textContent)`), ['1 天', '1 天', '2 封']);
         await js(`Object.defineProperty(navigator,'share',{configurable:true,value:(x)=>{window.shared=x.text;return Promise.resolve()}})`); await tap('[data-act=dl-share]'); assert.match(await js('shared'), /第 \d+ 期\n✉️⬜✉️ 三封信猜中 2 封\nhttp/); await js(`delete navigator.share;Object.defineProperty(navigator,'share',{configurable:true,value:undefined});Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined})`); await tap('[data-act=dl-share]'); await audit('daily-copy'); await tap('[data-act=menu-close]');
-        await tap('[data-act=dl-out]'); assert.match(await page(), /今天猜中 2 封，明天再来/); await tap('[data-act=daily]'); assert.match(await say(), /今天猜中 2 封/); await tap('[data-act=dl-out]'); await audit('home-after');
+        await tap('[data-act=dl-out]'); assert.match(await page(), /今天猜中 2 封/); await tap('[data-act=daily]'); assert.match(await say(), /今天猜中 2 封/); await tap('[data-act=dl-out]'); await audit('home-after');
         // 主题图卡：选上、记住、开局生效，菜单里写明；再改回不限
         await tap('[data-act=theme][data-n=home]'); await reload(); await home(); assert.equal(await js(`document.querySelector('[data-act=theme][aria-pressed=true]').textContent`), '家常'); await tap('[data-mode=solo]'); assert.equal(await js(`JSON.parse(localStorage.getItem('dream-mailbox-1')).theme`), 'home'); assert.equal(await js(`JSON.stringify(JSON.parse(localStorage.getItem('dream-mailbox-1')).hands)===JSON.stringify(Dream.engine.newGame(7,'x','solo',undefined,8,false,'mid','home').hands)`), true);
         await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('menu').innerText`), /本局多发陪伴/); await audit('menu-theme'); await tap('[data-act=home]'); await audit('home-paused'); await tap('[data-act=theme][data-n=""]'); await js(`localStorage.removeItem('dream-mailbox-1')`); await reload(); await home();
@@ -358,6 +358,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         assert(E.restore(h)); await put(g); const a = await seen(); await put(h); assert.equal(await count('.card'), 4); assert.deepEqual(await seen(), a, '作者身份影响了画面，种子 ' + s); pairs++;
       }
       console.log('✓ 作者泄漏：6 组对调，整页与大图逐字相同');
+    }
+    { // 同图异梦：单人一本三张、三人一本；换图、写草稿、切后台遮屏、刷新续写、揭开、盖章、整页做成图片；写的人看不到别人写的
+      const W = 'dream-mailbox-write', rec = () => js(`JSON.parse(localStorage.getItem('${W}'))`), type = async (t) => { await js(`document.getElementById('wr-own').value='';document.getElementById('wr-own').dispatchEvent(new Event('input',{bubbles:true}))`); await tap('#wr-own'); await cdp('Input.insertText', { text: t }); await sleep(80); }, off = (s) => js(`document.querySelector('[data-act=${s}]').disabled`);
+      for (const [w, h] of [[320, 568], [390, 844], [1363, 768]]) {
+        tag = `write-${w}`; await size(w, h); await fresh(); await home(); await twice('[data-act=write]'); assert.equal(await open('menu'), true); await audit('setup'); await tap('[data-act=wr-start]');
+        const first = (await rec()).at; assert.equal(await off('wr-write'), true); await audit('blank'); await tap('[data-act=wr-swap]'); assert.equal((await rec()).at, first + 1); const old = await js(`document.getElementById('wr-hint').textContent`); await tap('[data-act=wr-hint]'); assert.notEqual(await js(`document.getElementById('wr-hint').textContent`), old);
+        await type('外婆把<b>月亮&借给了我'); assert.equal(await off('wr-write'), false); await audit('typed'); await reload(); await home(); assert.match(await page(), /写到第 1 张/); await tap('[data-act=write]'); await audit('resume'); await tap('[data-act=wr-resume]'); assert.equal(await js(`document.getElementById('wr-own').value`), '外婆把<b>月亮&借给了我');
+        for (let i = 1; i <= 3; i++) {
+          if (i > 1) await type(i === 2 ? '一二三四五六七八九十一二三四五六七八九十' : '好'); await twice('[data-act=wr-write]'); assert.equal((await rec()).phase, 'guess', '双击不应直接揭开'); assert.equal(await count('.read p.slip'), 4); assert.equal(await count('.slip small'), 0, '揭开前不写作者'); await audit(`guess-${i}`);
+          await twice('[data-act=wr-open]'); assert.equal((await rec()).phase, 'open'); assert.deepEqual((await js(`[...document.querySelectorAll('.slip small')].map(e=>e.textContent.slice(2))`)).sort(), ['你', '小潮', '石头', '阿灯'].sort()); assert.equal((await page()).includes('undefined'), false);
+          await tap('[data-act=wr-gem][data-i="0"]'); assert.equal(await count('.slip[aria-pressed=true]'), 1); if (i === 2) { await tap('[data-act=wr-gem][data-i="0"]'); assert.equal(await count('.slip[aria-pressed=true]'), 0); } await audit(`open-${i}`); await tap('[data-act=wr-next]');
+        }
+        assert.equal(await count('.leaf'), 3); assert.equal(await count('.leaf .gem'), 2); await audit('over'); await tap('[data-act=poster][data-page="1"]'); await painted(); await audit('poster'); if (shots) fs.writeFileSync(path.join(shots, tag + '-made.png'), Buffer.from((await js(`document.querySelector('#poster img').src`)).split(',')[1], 'base64')); await tap('#menu [data-act=menu-close]');
+        await tap('[data-act=wr-out]'); assert.equal(await rec(), null); assert.deepEqual(await js(`JSON.parse(localStorage.getItem('dream-mailbox-album')).map(x=>x.line)`), ['w:好', 'w:外婆把<b>月亮&借给了我']); assert.match(await page(), /看图各写一句/);
+      }
+      tag = 'write-trio'; await size(320, 568); await fresh(); await home(); await tap('[data-act=write]'); await tap('[data-act=wr-people][data-n=trio]'); await js(`document.getElementById('name-1').value='外婆家的'`); await tap('[data-act=wr-people][data-n=quad]'); assert.equal(await js(`document.getElementById('name-1').value`), '外婆家的'); await audit('setup'); await tap('[data-act=wr-people][data-n=trio]'); await tap('[data-act=wr-start]');
+      for (const [k, n] of [['甲', 0], ['外婆家的', 1], ['丙', 2]]) {
+        assert.match(await page(), new RegExp(`请把手机交给${k}`)); assert.equal(await count('.pic'), 0); assert.doesNotMatch(await js(`document.getElementById('app').innerHTML`), /秘密/, '交接页不应带出别人写的'); if (n === 1) await audit('cover'); await twice('[data-act=wr-take]'); assert.equal(await count('[data-act=wr-swap]'), n ? 0 : 1);
+        await type(n === 2 ? '秘密一' : n ? '秘密二' : '秘密一'); if (n === 1) { await js(`Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden`); assert.equal(await count('.pic'), 0); await tap('[data-act=wr-take]'); assert.equal(await js(`document.getElementById('wr-own').value`), '秘密二'); assert.doesNotMatch(await js(`document.getElementById('app').innerHTML`), /秘密一/); await audit('typed'); }
+        await tap('[data-act=wr-write]');
+      }
+      assert.equal(await count('.read p.slip'), 4); await audit('guess'); await tap('[data-act=wr-open]'); assert.match(await page(), /甲和丙写了一模一样的话/); await audit('open'); await tap('[data-act=wr-next]'); assert.match(await page(), /第 2 张/);
+      await js(`dispatchEvent(new StorageEvent('storage',{key:'${W}',newValue:'x'}))`); await sleep(100); assert.match(await page(), /写到第 2 张/); // 另一个标签页接着写了，这边停手
+      await js(`localStorage.setItem('${W}','{"id":1}')`); await reload(); await home(); assert.match(await page(), /看图各写一句/, '坏存档当作没有'); console.log('✓ 同图异梦');
+    }
+    { // 阿远：双数种子的单人局由他坐第三席，存档、提示、重玩都认得；单数种子还是小潮
+      tag = 'guest'; await size(390, 844); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=8' }); await sleep(300); await home(); await tap('[data-n="4"]'); await tap('[data-mode=solo]'); assert.match(await page(), /阿远看重寓意/); assert.doesNotMatch(await page(), /小潮/); await audit('hand');
+      await reload(); assert.match(await page(), /阿远/); for (let i = 0; i < 4; i++) { if (await has('[data-act=ask]')) { await tap('.card:not(:has(.own))'); if (await has('.slip:not([disabled])')) await tap('.slip:not([disabled])'); await tap('#pv-send'); if (await open('confirm')) await tap('#cf-ok'); if (await has('[data-act=open-votes]')) await tap('[data-act=open-votes]'); } if (!(await has('[data-act=skip]'))) { await tap('.card:not(:has(.own))'); await tap('#pv-send'); } await settle(); assert.doesNotMatch(await page(), /undefined|小潮/); await tap('[data-act=next]'); }
+      await tap('[data-act=again]'); assert.equal(await js(`JSON.parse(localStorage.getItem('dream-mailbox-1')).guest`), true); assert.match(await page(), /阿远/); await js('localStorage.clear()'); console.log('✓ 阿远');
     }
     { // 快速局：选四轮，记住选择，走到总分；途中刷新直接亮完，减少动态效果时不分步
       tag = 'quick'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home();

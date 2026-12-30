@@ -10,7 +10,7 @@
   let game = null, paused = null, away = false, me = 0, shown = 0, changedAt = -1, lastSlip = { id: '', at: 0 }, lastTap = { x: -99, y: -99, at: -999 };
   const now = () => performance.now();
   const guard = () => { changedAt = now(); }; // 只记换屏时刻。间隔按手指点下的时间算，弹层的 close 事件晚到也不会误吞下一次点击
-  const seats = () => X.seatsOf(game && game.mode, game && game.names);
+  const seats = () => X.seatsOf(game && game.mode, game && game.names, game && game.guest);
   const isHuman = (i) => seats()[i].kind === 'human';
   const view = () => (daily ? dailyView() : X.viewFor(game, me === null ? 0 : me));
   const turn = () => X.nextHuman(game, me); // 轮到哪位真人
@@ -62,9 +62,9 @@
   }
   const today = () => { const d = new Date(), two = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
   function putAlbum(l) { try { localStorage.setItem(ALBUM, JSON.stringify(l.slice(0, ALBUM_MAX))); } catch (e) { /* 存不进去就只在本局回看 */ } }
-  function clip(h) { // 新的排前面，同图同句只留一张
-    if (h.gem === undefined) return;
-    const x = { card: h.options[h.gem].card, line: h.line, day: today() };
+  const clip = (h) => { if (h.gem !== undefined) keep(h.options[h.gem].card, h.line); };
+  function keep(card, line) { // 新的排前面，同图同句只留一张
+    const x = { card, line, day: today() };
     putAlbum([x].concat(album().filter((o) => o.card !== x.card || o.line !== x.line)));
   }
 
@@ -95,8 +95,9 @@
     if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a); else a[0] = Date.now();
     return a[0];
   }
-  function start(seed, mode, names, n, pair, lv, pack) {
-    game = X.newGame(seed, 'g' + randomSeed().toString(36), mode, names, n, pair, lv, pack); paused = null;
+  // 单人局第三席由种子决定是小潮还是阿远，同一个种子总是同一位
+  function start(seed, mode, names, n, pair, lv, pack, guest = seed % 2 === 0) {
+    game = X.newGame(seed, 'g' + randomSeed().toString(36), mode, names, n, pair, lv, pack, guest); paused = null;
     me = party() ? null : 0;
     if (!canSave) toast('浏览器不让保存，本局无法续玩');
     advance();
@@ -155,12 +156,13 @@
     if (away) renderAway();
     else if (lesson) renderLesson();
     else if (daily) renderDaily();
+    else if (book) renderBook();
     else if (!game) renderHome();
     else if (covered()) renderCover();
     else { const v = view(); ({ compose: renderPick, submit: renderPick, vote: renderPick, reveal: renderReveal, over: renderOver })[v.phase](v, moved); }
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
-  const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
+  const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i, game.guest)}` : '')).filter(Boolean).join('，');
   const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}${X.levelOf(game) === 'easy' ? '' : '图和句子的寓意，比如离别、陪伴、隔着一段距离，它们也会想到一点。'}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
@@ -177,7 +179,7 @@
     return m.shared.join() === m.other.join() ? `${n}和答案都对上了${list(m.shared)}，但 ${n}的其他${kind}更少，显得更贴题。`
       : `${n}对上了${list(m.shared)}，答案对上了${list(m.other)}，但 ${n}的其他${kind}更少，显得更贴题。`;
   }
-  const misses = (h) => seats().map((_, i) => D.ai.explain(h, i, game.mode, game.level)).filter((m) => m && whyWrong(m));
+  const misses = (h) => seats().map((_, i) => D.ai.explain(h, i, game.mode, game.level, game.guest)).filter((m) => m && whyWrong(m));
   function whyAll(h) {
     const m = D.ai.explainAll(h); if (!m || !m.answer.length) return ''; // 自写句可能一个词都没认出来
     return `答案对上了${list(m.answer)}，最像的诱饵 ${m.no + 1} 号${m.decoy.length ? `${m.decoy.length < m.answer.length ? '只' : '也'}对上${list(m.decoy)}` : '一个也没对上'}。`;
@@ -267,13 +269,57 @@
   }
   function dailyHint() { // 首页入口上的一句话
     const d = D.daily.of(today()), r = dailyRecord(d), n = r.picks.length;
-    return n > 2 ? `今天猜中 ${D.daily.hits(d, r).filter(Boolean).length} 封，明天再来` : n ? `还有 ${3 - n} 封没拆` : '三封信，猜猜寄的是哪张';
+    return n > 2 ? `今天猜中 ${D.daily.hits(d, r).filter(Boolean).length} 封` : n ? `还有 ${3 - n} 封没拆` : '猜猜寄的哪张';
   }
+  /* 同图异梦：看同一张图各写一句，写完一起亮出来。不走牌局，规则在 write.js。写的时候要遮屏，亮出来以后大家一起看。 */
+  const W = D.write, BOOK = 'dream-mailbox-write', WRITERS = 'dream-mailbox-writers';
+  let book = null, held = false, bookMem = null, writers = 'solo'; // held：该写的那位已经接过手机；bookMem：存不进去时靠内存
+  try { const x = localStorage.getItem(WRITERS); if (X.isMode(x)) writers = x; } catch (e) { /* 用默认 */ }
+  function bookLoad() { let raw = null; try { raw = JSON.parse(localStorage.getItem(BOOK)); } catch (e) { /* 当作没有 */ } const b = W.restore(raw || bookMem); return b && b.phase !== 'over' ? b : null; }
+  function bookSave() { bookMem = book; try { localStorage.setItem(BOOK, JSON.stringify(book)); } catch (e) { if (canSave) toast('浏览器不让保存，关掉页面就没了'); canSave = false; } }
+  function bookDrop() { bookMem = null; try { localStorage.removeItem(BOOK); } catch (e) { /* 本来就没存上 */ } }
+  function bookSend(type, extra) { const r = W.act(book, Object.assign({ type, seq: book.seq }, extra)); book = r.book; if (r.ok) bookSave(); return r.ok; }
+  const bookPage = () => Math.min(book.pages.length + (book.phase === 'write' || book.phase === 'guess' ? 1 : 0), W.PAGES);
+  const writeHint = () => { const b = bookLoad(); return b ? `写到第 ${b.pages.length + (b.phase === 'open' ? 0 : 1)} 张` : '看图各写一句'; };
+  function writeSetup(list) {
+    const n = X.PEOPLE[writers];
+    return `<div class="length four" role="group" aria-label="几个人写">${[['solo', '一人'], ['duo', '两人'], ['trio', '三人'], ['quad', '四人']].map(([k, t]) => `<button data-act="wr-people" data-n="${k}" aria-pressed="${k === writers}"><b>${t}</b></button>`).join('')}</div>
+      ${n > 1 ? `<div class="names">${(list || names(n)).map((x, i) => `<label><span>第${'一二三四'[i]}位</span><input id="name-${i}" type="text" maxlength="4" autocomplete="off" value="${x}"></label>`).join('')}</div>` : ''}
+      <p>${['阿灯、小潮和石头也各挑一句，看看你们想的一不一样。', '阿灯和石头也各挑一句，混在里面。', '阿灯也挑一句，混在里面。', '四位各写一句。'][n - 1]}</p>`;
+  }
+  function renderBook() {
+    const b = book, S = W.seatsOf(b), n = (i) => S[i].name, many = b.mode !== 'solo', at = `第 ${bookPage()} 张，共 ${W.PAGES} 张`, out = '<button class="btn ghost menu" data-act="wr-out">退出</button>', who = W.next(b);
+    const said = (id) => `<span>${phrase(id)}</span>`;
+    if (b.phase === 'over') {
+      app.innerHTML = `<section class="screen over book"><div class="ask"><h1>同一张图，各有各的梦</h1><p class="note">${b.pages.some((p) => p.gem !== undefined) ? '盖过章的已经收进剪贴簿。' : ''}这一本不会留下，想留就做成图片。</p></div>
+        ${b.pages.map((p, k) => `<article class="leaf">${stamp(p.card)}<div><ul>${p.order.map((i) => `<li${p.gem === i ? ' class="gem"' : ''}><small class="s${i}">${S[i].mark} ${n(i)}${p.gem === i ? '，最妙' : ''}</small><b>${text(p.lines[i])}</b></li>`).join('')}</ul><button class="link" data-act="poster" data-page="${k}">做成图片</button></div></article>`).join('')}
+        <div class="bar stick"><button class="btn ghost" data-act="wr-out">回首页</button><button class="btn main" data-act="wr-again">再写一本</button></div></section>`;
+      return;
+    }
+    if (b.phase === 'write') {
+      if (many && !held) { coverPage(who, n(who), `<p class="note">同图异梦，${at}。轮到${n(who)}写，${b.mode === 'duo' ? n(who === 0 ? 2 : 0) : '其他人'}别看屏幕。</p>`, `${out}<button class="btn main" data-act="wr-take">我是${n(who)}，看图</button>`); return; }
+      app.innerHTML = `<section class="screen wr"><div class="ask"><h1>${many ? `${n(who)}，给这张图写一句` : '给这张图写一句'}</h1><p class="note">${at}。写得像不像都行，没有分数。</p></div>
+        <div class="pic">${stamp(W.cardOf(b))}</div>
+        <div class="body"><label class="own"><span>你看到了什么？</span><input id="wr-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字" value="${esc(b.draft)}"></label>
+        <div class="helps"><button class="link" data-act="wr-hint"><span id="wr-hint">${hintNow()}</span> 换个引子</button>${W.fresh(b) ? '<button class="link" data-act="wr-swap">换张图</button>' : ''}</div></div>
+        <div class="bar">${out}<button class="btn main" data-act="wr-write"></button></div></section>`;
+      wrReady(); return;
+    }
+    const open = b.phase === 'open', page = open ? b.pages[b.pages.length - 1] : { card: W.cardOf(b), lines: b.lines, order: b.order }, twins = open ? W.twins(page) : [];
+    const bots = S.filter((s) => s.kind === 'ai').map((s) => s.name), taste = S.map((s, i) => (s.kind === 'ai' ? `${s.name}先看${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
+    app.innerHTML = `<section class="screen wr read"><div class="ask"><h1>${open ? (many ? '原来是这样写的' : '原来他们这样看') : '四句都在说这张图'}</h1><p class="note">${open ? '点一句最妙的盖章，收进首页的剪贴簿。' : many ? `先猜猜哪句是谁写的，说出口再揭开。${bots.length ? `有${bots.length > 1 ? '两' : '一'}句是${bots.join('和')}挑的。` : ''}` : `猜猜哪句是谁的：${taste}。`}</p></div>
+      <div class="pic">${stamp(page.card)}</div>
+      <div class="body">${page.order.map((i, k) => (open ? `<button class="slip" data-act="wr-gem" data-i="${i}" aria-pressed="${page.gem === i}"><b class="num">${page.gem === i ? '妙' : k + 1}</b>${said(page.lines[i])}<small>${S[i].mark} ${n(i)}</small></button>` : `<p class="slip"><b class="num">${k + 1}</b>${said(page.lines[i])}</p>`)).join('')}
+      ${twins.length ? `<p class="talk">${twins.map(n).join('和')}写了一模一样的话！</p>` : open && many ? `<p class="talk">${W.TALKS[(b.seed + b.at) % W.TALKS.length]}</p>` : ''}</div>
+      <div class="bar stick">${out}<button class="btn main" data-act="${open ? 'wr-next' : 'wr-open'}">${!open ? '揭开是谁写的' : b.pages.length < W.PAGES ? '下一张图' : '合上，看看这一本'}</button></div></section>`;
+  }
+  let hint = 0; const hintNow = () => W.HINTS[(book.seed + book.at * 3 + hint) % W.HINTS.length];
+  function wrReady() { const b = app.querySelector('[data-act=wr-write]'), ok = !!W.lineFor(book.draft); b.disabled = !ok; b.textContent = ok ? '写好了' : '先写一句'; }
   function renderHome() {
     const on = paused && paused.phase !== 'over' ? paused : null;
     app.innerHTML = `<section class="screen home${on ? ' paused' : ''}">
       <div class="head"><h1>梦境投稿箱</h1><div class="tools">${album().length ? '<button class="link" data-act="album">剪贴簿</button>' : ''}${soundBtn()}</div><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
-      <button class="fan" data-act="daily">${stamp('c78', false)}${stamp('c75', false)}<span class="letter"><b>每日一梦</b><span>${dailyHint()}</span></span></button>
+      <div class="fan"><button class="entry" data-act="daily">${stamp('c78', false)}<span class="letter"><b>每日一梦</b><span>${dailyHint()}</span></span></button><button class="entry" data-act="write">${stamp('c75', false)}<span class="letter"><b>同图异梦</b><span>${writeHint()}</span></span></button></div>
       <div>${RULES}
       <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>
       <div class="length three" role="group" aria-label="机器水平">${X.LEVELS.map((x) => `<button data-act="level" data-n="${x}" aria-pressed="${x === level}"><b>${LEVEL_NAME[x]}</b>机器</button>`).join('')}</div>
@@ -284,9 +330,12 @@
   // 交接页：除了已经公开的那句话，不含任何本轮信息，接手的人点了才渲染手牌
   function renderCover() {
     const i = turn(), s = seats()[i], job = { compose: '出题', submit: '交图', vote: '投票' }[game.phase], other = crowd() ? '其他人' : seats().find((x, k) => x.kind === 'human' && k !== i).name;
-    app.innerHTML = `<section class="screen cover"><div class="ask"><h1>请把手机交给${s.name}</h1><p class="note">第 ${game.round} 轮，共 ${game.rounds} 轮。轮到${s.name}${job}，${other}先别看屏幕。${game.team ? `你们和机器 ${tally(game.scores)}。` : ''}</p>${crowd() && game.line ? `<p class="q">「${phrase(game.line)}」</p>` : ''}</div>
-      <div class="env s${i}" aria-hidden="true"><svg viewBox="0 0 300 200"><rect width="300" height="200" rx="6" fill="#fbf3df"/><path d="M0 194L112 96M300 194L188 96" stroke="#d9c79a" stroke-width="3"/><path d="M2 4L150 120L298 4Z" fill="#efe2c2" stroke="#d9c79a" stroke-width="3" stroke-linejoin="round"/><circle cx="150" cy="112" r="32" fill="#c8402f"/><circle cx="150" cy="112" r="25" fill="none" stroke="#e0705c" stroke-width="2"/></svg><b class="n${Array.from(s.name).length}">${s.name}</b></div>
-      <div class="bar">${MENU}<button class="btn main" data-act="take">我是${s.name}，开始${job}</button></div></section>`;
+    coverPage(i, s.name, `<p class="note">第 ${game.round} 轮，共 ${game.rounds} 轮。轮到${s.name}${job}，${other}先别看屏幕。${game.team ? `你们和机器 ${tally(game.scores)}。` : ''}</p>${crowd() && game.line ? `<p class="q">「${phrase(game.line)}」</p>` : ''}`, `${MENU}<button class="btn main" data-act="take">我是${s.name}，开始${job}</button>`);
+  }
+  function coverPage(i, name, note, bar) {
+    app.innerHTML = `<section class="screen cover"><div class="ask"><h1>请把手机交给${name}</h1>${note}</div>
+      <div class="env s${i}" aria-hidden="true"><svg viewBox="0 0 300 200"><rect width="300" height="200" rx="6" fill="#fbf3df"/><path d="M0 194L112 96M300 194L188 96" stroke="#d9c79a" stroke-width="3"/><path d="M2 4L150 120L298 4Z" fill="#efe2c2" stroke="#d9c79a" stroke-width="3" stroke-linejoin="round"/><circle cx="150" cy="112" r="32" fill="#c8402f"/><circle cx="150" cy="112" r="25" fill="none" stroke="#e0705c" stroke-width="2"/></svg><b class="n${Array.from(name).length}">${name}</b></div>
+      <div class="bar">${bar}</div></section>`;
   }
   // 另一个标签页接着玩了：这里停手，免得两边互相覆盖存档
   function renderAway() {
@@ -457,7 +506,7 @@
       ${v.history.some((h) => h.gem !== undefined) ? `<h2>最妙的联想</h2><ul class="gem-list">${v.history.filter((h) => h.gem !== undefined).map((h) => `<li>${stamp(h.options[h.gem].card)}<span><small>第 ${h.round} 轮，${seats()[h.options[h.gem].author].name}的图</small><b>「${text(h.line)}」</b>${said(h)}<span class="ops">${posterBtn({ card: h.options[h.gem].card, line: h.line, day: today() })}</span></span></li>`).join('')}</ul>` : ''}
       <h2>本局回看</h2>
       ${v.history.map((h) => { const a = h.options.find((o) => o.author === h.speaker); return `<details><summary>${stamp(a.card)}<span><small>第 ${h.round} 轮，${seats()[h.speaker].name}出题，${h.hits} 人猜中</small><b>「${text(h.line)}」</b></span></summary>
-        ${said(h)}<ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${seats()[h.options[n].author].name}的图。${whyWrong(D.ai.explain(h, s, game.mode, game.level))}`}</li>`)).join('')}</ul><p class="note">${whyAll(h)}${rarity(h)}</p>${scoreTable(h)}</details>`; }).join('')}
+        ${said(h)}<ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${seats()[h.options[n].author].name}的图。${whyWrong(D.ai.explain(h, s, game.mode, game.level, game.guest))}`}</li>`)).join('')}</ul><p class="note">${whyAll(h)}${rarity(h)}</p>${scoreTable(h)}</details>`; }).join('')}
       <div class="bar stick">${MENU}<button class="btn ghost" data-act="again">同牌重玩</button><button class="btn main" data-act="new">换一局</button></div></section>`;
   }
 
@@ -517,6 +566,7 @@
   }
   const typed = (n) => Array.from({ length: n }, (_, i) => ($('name-' + i) ? $('name-' + i).value : ''));
   let posterUrl = '', posterFile = null;
+  function newBook(seed, mode, who, pack) { book = W.create(seed, 'b' + randomSeed().toString(36), mode, who, pack); held = false; hint = 0; bookSave(); guard(); render(true); }
   const acts = {
     start(b) {
       const mode = b.dataset.mode === 'solo' ? 'solo' : people; // 表单里可能改过人数
@@ -560,6 +610,32 @@
       for (const x of app.querySelectorAll('[data-act=theme]')) x.setAttribute('aria-pressed', String(x === b));
       toast(theme ? `多发${D.THEMES[theme].about}的图` : '80 张图里随便发');
     },
+    write(b) {
+      const old = bookLoad();
+      if (old && b.dataset.act === 'write') sheet('接着写上次那本？', `<p>${X.PEOPLE[old.mode] > 1 ? `${W.seatsOf(old).filter((s) => s.kind === 'human').map((s) => s.name).join('、')}一起写的，` : ''}写到第 ${old.pages.length + (old.phase === 'open' ? 0 : 1)} 张。新开一本，旧的就没了。</p>`, '<button class="btn main" data-act="wr-resume">接着写</button><button class="btn ghost" data-act="wr-new">新开一本</button><button class="btn ghost menu" data-act="menu-close">返回</button>');
+      else sheet('同图异梦', `<p>看同一张图，各写一句，再猜哪句是谁写的。一本三张图，没有分数。</p><div id="setup">${writeSetup()}</div>`, '<button class="btn main" data-act="wr-start">开始写</button><button class="btn ghost" data-act="menu-close">返回</button>');
+    },
+    'wr-new'(b) { menuBox.close(); acts.write(b); },
+    'wr-people'(b) { // 换人数时留住已经填好的称呼
+      const had = typed(X.PEOPLE[writers]).filter(Boolean), n = X.PEOPLE[b.dataset.n]; writers = b.dataset.n;
+      try { localStorage.setItem(WRITERS, writers); } catch (e) { /* 记不住就下次再选 */ }
+      $('setup').innerHTML = writeSetup(X.cleanNames(had.concat(names(4).slice(had.length)).slice(0, n), n)); $('setup').querySelector(`[data-n=${writers}]`).focus();
+    },
+    'wr-start'() {
+      const n = X.PEOPLE[writers], who = n > 1 ? X.cleanNames(typed(n), n) : undefined;
+      if (who) try { localStorage.setItem(NAMES, JSON.stringify(who.concat(names(4).slice(n)))); } catch (e) { /* 记不住就下次再填 */ }
+      const q = new URLSearchParams(location.search).get('seed'); menuBox.close(); newBook(/^\d{1,10}$/.test(q || '') ? Number(q) : randomSeed(), writers, who, theme);
+    },
+    'wr-again'() { newBook(randomSeed(), book.mode, book.names, book.theme); },
+    'wr-resume'() { const b = bookLoad(); menuBox.close(); if (!b) { render(); return; } book = b; held = false; guard(); render(true); },
+    'wr-take'() { held = true; guard(); render(true); },
+    'wr-hint'() { hint++; $('wr-hint').textContent = hintNow(); },
+    'wr-swap'() { if (bookSend('swap')) { guard(); render(true); } else toast('图都翻完了'); },
+    'wr-write'() { if (bookSend('write', { text: book.draft })) { D.sound.play('send'); held = false; guard(); render(true); } },
+    'wr-open'() { if (bookSend('open')) { D.sound.play('answer'); guard(); render(true); } },
+    'wr-gem'(b) { const no = Number(b.dataset.i); if (!bookSend('gem', { no })) return; if (book.pages[book.pages.length - 1].gem === no) D.sound.play('seal'); render(); app.querySelector(`[data-act=wr-gem][data-i="${no}"]`).focus({ preventScroll: true }); },
+    'wr-next'() { const p = book.pages[book.pages.length - 1]; if (!bookSend('next')) return; if (p.gem !== undefined) keep(p.card, p.lines[p.gem]); if (book.phase === 'over') D.sound.play('over'); held = false; guard(); render(true); },
+    'wr-out'() { if (book.phase === 'over') bookDrop(); book = null; held = false; guard(); render(true); },
     daily() { const d = D.daily.of(today()), r = dailyRecord(d); daily = { d, r, at: r.picks.length, no: -1, open: false }; guard(); render(true); },
     'dl-next'() { daily.at++; daily.no = -1; daily.open = false; if (daily.at > 2) D.sound.play('over'); guard(); render(true); },
     'dl-out'() { daily = null; guard(); render(true); },
@@ -592,13 +668,13 @@
     },
     // 画成图片：先开弹层再画，画好了才给保存和分享。系统不支持分享就只给保存
     async poster(b) {
-      const { card, line, day, back } = b.dataset, leave = back ? '<button class="btn ghost" data-act="album">回剪贴簿</button>' : '<button class="btn ghost" data-act="menu-close">关闭</button>';
+      const { line, day, back } = b.dataset, page = b.dataset.page && book.pages[b.dataset.page], card = page ? page.card : b.dataset.card, leave = back ? '<button class="btn ghost" data-act="album">回剪贴簿</button>' : '<button class="btn ghost" data-act="menu-close">关闭</button>';
       if (menuBox.open) menuBox.close();
       sheet('做成图片', '<div class="poster" id="poster"></div><p id="poster-note" role="status">正在画……</p>', leave); menuBox.scrollTop = 0;
       const box = $('poster'), note = $('poster-note'), live = () => box.isConnected && menuBox.open;
-      let made; try { made = await D.poster(card, line, day); } catch (e) { if (live()) note.textContent = '这个浏览器画不出图片，可以截屏留念。'; return; }
+      let made; try { made = page ? await D.posterPage(page, today()) : await D.poster(card, line, day); } catch (e) { if (live()) note.textContent = '这个浏览器画不出图片，可以截屏留念。'; return; }
       if (!live()) return;
-      const img = new Image(); img.alt = `${D.cardById[card].alt}。配文：${D.lineOf(line).text}`; img.src = made.src; box.append(img);
+      const img = new Image(); img.alt = `${D.cardById[card].alt}。配文：${page ? page.order.map((i) => D.lineOf(page.lines[i]).text).join('；') : D.lineOf(line).text}`; img.src = made.src; box.append(img);
       const file = typeof File === 'function' && new File([made.blob], '梦境投稿箱.png', { type: 'image/png' });
       let can = false; try { can = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { /* 不支持 */ }
       if (posterUrl) URL.revokeObjectURL(posterUrl); posterUrl = URL.createObjectURL(made.blob); posterFile = file;
@@ -659,7 +735,7 @@
     'open-votes'() { advance(true, true); },
     skip() { guard(); play(null); },
     next() { if (now() - shownAt < 600) return; /* 本想点“直接看得分”，按钮刚好换了 */ const h = view().history[game.round - 1]; if (send('next')) { clip(h); me = party() ? null : 0; if (game.phase === 'over') D.sound.play('over'); advance(); } },
-    again() { start(game.seed, game.mode, game.names, game.rounds, game.team, game.level, game.theme); },
+    again() { start(game.seed, game.mode, game.names, game.rounds, game.team, game.level, game.theme, !!game.guest); },
     new() { start(randomSeed(), game.mode, game.names, game.rounds, game.team, game.level, game.theme); }
   };
   document.addEventListener('click', (e) => {
@@ -677,6 +753,10 @@
   app.addEventListener('input', jot); app.addEventListener('compositionend', jot);
   app.addEventListener('keydown', (e) => { if (e.target.id === 'say' && e.key === 'Enter' && !e.isComposing) e.target.blur(); });
   app.addEventListener('toggle', (e) => { if (e.target.isConnected && e.target.matches('.more')) { more = e.target.open; drawWires(false); } }, true);
+  // 同图异梦：边写边存草稿；拼音还没选字时不算
+  const pen = (e) => { if (e.target.id === 'wr-own' && book && !e.isComposing) { bookSend('draft', { text: e.target.value }); wrReady(); } };
+  app.addEventListener('input', pen); app.addEventListener('compositionend', pen);
+  app.addEventListener('keydown', (e) => { if (e.target.id === 'wr-own' && e.key === 'Enter' && !e.isComposing) e.target.blur(); });
   // 按住回车不连发
   document.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
   // 自写句边写边存为草稿；拼音还没选字时不算
@@ -712,15 +792,16 @@
   menuBox.addEventListener('close', guard);
 
   // 多人局切到后台就遮屏，回来要重新接手
-  const hide = () => { if (party() && me !== null) cover(); };
+  const hide = () => { if (party() && me !== null) cover(); else if (book && held && book.mode !== 'solo') { held = false; guard(); render(true); } };
   document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
   addEventListener('pagehide', hide);
 
   // 只有别的标签页改了存档才会收到
   addEventListener('storage', (e) => {
+    if (e.key === BOOK && book) { book = null; held = false; if (menuBox.open) menuBox.close(); guard(); render(true); toast('这一本正在另一个标签页里写'); return; }
     if (e.key !== KEY || away || (game && e.newValue === null)) return;
     if (game) { away = true; game = null; cover(); }
-    else if (lesson || daily) paused = load();
+    else if (lesson || daily || book) paused = load();
     else { if (menuBox.open) menuBox.close(); paused = load(); render(); }
   });
 

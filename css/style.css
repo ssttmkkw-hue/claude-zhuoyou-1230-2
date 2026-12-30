@@ -37,19 +37,20 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .home h1 { font-size: 40px; margin-top: 8px; }
 .home .head { position: relative; } .home .tools { position: absolute; right: 0; top: 6px; display: flex; } .home .tools .link { padding: 0 2px; color: var(--gold); }
 .home .lead { margin-top: 6px; color: var(--mute); }
-.home .fan { position: relative; flex: 1; min-height: 220px; display: grid; place-items: center; }
-.home .fan .stamp { position: absolute; width: min(48vw, 30vh, 220px); }
-.home .fan .letter { position: relative; z-index: 1; align-self: end; padding: 8px 14px; background: var(--paper); color: var(--ink); border-radius: 3px; font-size: 14px; line-height: 1.4; text-align: center; }
+.home .fan { flex: 1; min-height: 200px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
+.entry { display: grid; justify-items: center; }
+.entry .stamp { width: min(100%, 24vh, 200px); }
+.entry .letter { position: relative; z-index: 1; margin-top: -26px; padding: 6px 12px; background: var(--paper); color: var(--ink); border-radius: 3px; font-size: 14px; line-height: 1.4; text-align: center; box-shadow: 0 0 0 3px var(--night); }
 .letter b { display: block; font: 700 19px/1.3 var(--serif); } .letter > span { text-decoration: underline; text-underline-offset: 3px; }
-.home .fan:active .letter { background: var(--gold); }
-.home .fan .stamp:nth-child(1) { transform: translate(-32%, -10%) rotate(-9deg); }
-.home .fan .stamp:nth-child(2) { transform: translate(32%, 10%) rotate(7deg); }
+.entry:active .letter { background: var(--gold); }
+.entry:nth-child(1) .stamp { transform: rotate(-5deg); } .entry:nth-child(2) .stamp { transform: rotate(4deg); }
 .home ol { padding-left: 1.4em; font-size: 15px; }
 .home li + li { margin-top: 2px; }
 
 .length { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--line); }
 .length button { min-height: 44px; padding: 4px; font-size: 14px; color: var(--mute); border-radius: 6px; } .length b { font-size: 16px; }
 .length.three { grid-template-columns: repeat(3, 1fr); margin-top: 8px; } .three b { margin-right: 4px; }
+.length.four { grid-template-columns: repeat(4, 1fr); }
 .length.pack { grid-template-columns: auto repeat(5, 1fr); margin-top: 8px; align-items: center; } .pack > span { padding: 0 6px 0 10px; font-size: 14px; color: var(--mute); } .pack b { font-size: 15px; }
 .length [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 
@@ -216,6 +217,16 @@ a.btn { display: grid; place-items: center; color: inherit; text-decoration: non
 .tally dt { font-size: 13px; } .tally dd { margin: 0; font: 700 22px/1.3 var(--serif); }
 .daily > .note { margin: 12px 0; } .daily.reveal .hand { margin-top: 10px; } .copy { user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
 
+/* 同图异梦 */
+.wr .pic { width: min(100%, max(200px, calc(100dvh - 330px - var(--st) - var(--sb)))); margin: auto; } .wr .body { padding-top: 10px; }
+.wr .own { margin: 0; } .helps { display: flex; justify-content: space-between; gap: 12px; } .helps .link { text-align: left; font-size: 14px; } .helps .link:last-child:not(:first-child) { flex: none; } #wr-hint { color: var(--paper); }
+.wr.read .pic { width: min(100%, max(180px, calc(100dvh - 420px - var(--st) - var(--sb)))); } .read p.slip { cursor: default; }
+.num { flex: none; width: 26px; background: var(--ink); color: #fff; font: 700 15px/26px var(--serif); text-align: center; border-radius: 3px; } [aria-pressed=true] .num { background: var(--red); }
+.read .slip { scroll-margin-bottom: calc(88px + var(--sb)); } .slip span { min-width: 0; overflow-wrap: anywhere; }
+.talk { padding: 6px 0 4px; font: 700 17px/1.4 var(--serif); color: var(--gold); text-align: center; text-wrap: balance; }
+.leaf { display: flex; gap: 14px; align-items: flex-start; padding: 14px 0 6px; border-bottom: 1px solid var(--line); } .leaf .stamp { flex: none; width: 38%; } .leaf > div { flex: 1; min-width: 0; }
+.leaf .link { scroll-margin-bottom: calc(88px + var(--sb)); } .leaf ul { list-style: none; padding: 0; } .leaf li { padding: 3px 0; } .leaf small { display: block; font-size: 13px; color: var(--c); } .leaf b { font: 700 16px/1.4 var(--serif); overflow-wrap: anywhere; } .leaf .gem b { color: var(--gold); }
+
 /* 终局 */
 .over .ask h1 { font-size: 28px; text-wrap: balance; }
 .pairs li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); } .pairs span { flex: none; }
@@ -246,11 +257,11 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
 }
 /* 首页：矮屏把每日一梦收成一条；有未完的局时多一个按钮，规则让位，菜单里还能看 */
 @media (max-height: 760px) and (max-width: 899px) {
-  .home .fan { flex: none; min-height: 0; margin-top: 4px; display: flex; align-items: center; background: var(--paper); border-radius: 3px; padding: 2px 10px; }
-  .home .fan .stamp { position: static; width: 44px; padding: 3px; } .home .fan .stamp:nth-child(1) { transform: rotate(-6deg); } .home .fan .stamp:nth-child(2) { transform: rotate(5deg); margin-left: -8px; }
-  .home .fan .letter { flex: 1; align-self: center; padding: 0 0 0 12px; text-align: left; font-size: 13px; } .letter b { font-size: 17px; }
+  .home .fan { flex: none; min-height: 0; margin-top: 4px; gap: 8px; }
+  .entry { display: flex; align-items: center; min-height: 48px; padding: 2px 6px; background: var(--paper); border-radius: 3px; } .entry .stamp { flex: none; width: 40px; padding: 3px; }
+  .entry .letter { flex: 1; min-width: 0; margin: 0; padding: 0 0 0 8px; text-align: left; font-size: 12px; box-shadow: none; } .letter b { font-size: 16px; } .entry:active { background: var(--gold); }
 }
-@media (min-height: 761px) and (max-height: 900px) and (max-width: 899px) { .home .fan { min-height: 146px; } .home .fan .stamp { width: min(40vw, calc(100dvh - 640px)); } }
+@media (min-height: 761px) and (max-height: 900px) and (max-width: 899px) { .home .fan { min-height: 146px; } .entry .stamp { width: min(40vw, calc(100dvh - 660px)); } }
 @media (max-height: 860px) { .home.paused ol { display: none; } }
 @media (max-height: 680px) { .home h1 { font-size: 34px; margin-top: 0; } .home ol { font-size: 14px; line-height: 1.42; } }
 @media (max-height: 600px) {
@@ -286,13 +297,14 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
   .reveal > .hand { align-self: start; }
   .reveal > .ask, .reveal > .seats, .reveal > .hand { width: 100%; max-width: min(100%, max(360px, calc(100dvh - 200px))); margin-left: auto; margin-right: auto; }
   .reveal > .side { grid-column: 2; grid-row: 1 / -1; padding-bottom: 84px; } .reveal > .stick { grid-column: 2; grid-row: 1 / -1; align-self: end; }
-  .screen.home { grid-template-rows: 1fr auto 1fr; } .home .fan { grid-column: 1; grid-row: 1 / -1; } .home .fan .stamp { width: min(24vw, 46vh, 320px); }
+  .screen.home { grid-template-rows: 1fr auto 1fr; } .home .fan { grid-column: 1; grid-row: 1 / -1; } .entry .stamp { width: min(100%, 46vh, 320px); }
   .home > .head { grid-column: 2; grid-row: 1; align-self: end; margin-bottom: 20px; } .home > :last-child { grid-column: 2; grid-row: 2; }
   .screen.write { grid-template-rows: auto auto auto 1fr; } .write > * { grid-column: 2; } .write .hand { grid-column: 1; grid-row: 1 / -1; width: 100%; } .write .hand.n1 { grid-template-columns: minmax(0, min(100%, calc(100dvh - 64px))); } .write .bar { align-self: start; }
+  .screen.wr { display: grid; max-width: 1120px; column-gap: 48px; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: auto auto 1fr; padding: 24px 32px 0; } .wr > * { grid-column: 2; } .wr .pic, .wr.read .pic { grid-column: 1; grid-row: 1 / -1; width: min(100%, calc(100dvh - 64px)); margin: 0 auto auto; } .wr .bar { align-self: start; margin: 0; }
   .sheet { max-width: 520px; margin: auto; border-radius: 12px; }
   #preview { max-width: 1120px; }
   #preview .pv { display: grid; column-gap: 40px; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: auto minmax(0, 1fr) auto auto; padding: 24px 32px 0; } .pv > * { grid-column: 2; }
   #preview .pv-art, #preview.plain .pv-art { grid-column: 1; grid-row: 1 / -1; align-self: center; width: min(100%, calc(100dvh - 48px)); }
   #preview.plain .pv-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 }
-@media (min-width: 1600px) and (min-height: 860px) { .screen.home, .screen.pick, .screen.reveal, .screen.write, #preview { max-width: 1360px; } }
+@media (min-width: 1600px) and (min-height: 860px) { .screen.home, .screen.pick, .screen.reveal, .screen.write, .screen.wr, #preview { max-width: 1360px; } }

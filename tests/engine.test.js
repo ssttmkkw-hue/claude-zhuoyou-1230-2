@@ -1,7 +1,7 @@
 // 运行：node tests/engine.test.js（无需安装依赖）
 'use strict';
 const assert = require('node:assert');
-require('../js/data.js'); require('../js/engine.js'); require('../js/ai.js'); require('../js/daily.js'); require('../js/art.js'); require('../js/poster.js');
+require('../js/data.js'); require('../js/engine.js'); require('../js/ai.js'); require('../js/daily.js'); require('../js/write.js'); require('../js/art.js'); require('../js/poster.js');
 const D = globalThis.Dream, { newGame, act, viewFor, score, pending } = D.engine;
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('✓ ' + name); };
@@ -524,6 +524,36 @@ test('题库更新前投的票：按今天的算式讲不通时直说，不编�
     if (o.author === seat || o.author === h.speaker) return; const w = TASTE[seat], a = slowFit(o.card, h.line, w), b = slowFit(h.options.find((x) => x.author === h.speaker).card, h.line, w);
     const m = explain({ ...h, votes: h.votes.map((v, i) => (i === seat ? no : v)) }, seat); if (a < b - 1e-9) { k++; assert.equal(m.why, 'old'); } else assert.notEqual(m.why, 'old'); });
   assert(k > 100);
+});
+test('阿远：只在单人局替下小潮，存档认得，看不到的信息不影响他；说明与投票同一套权重，各席胜率不离谱', () => {
+  const E = D.engine, mk = (s, lv, on = true) => newGame(s, 'x', 'solo', undefined, 8, false, lv, null, on), win = [0, 0, 0, 0], N = 1500; let why = 0;
+  assert.equal(E.seatsOf('solo', null, true)[2].name, '阿远'); assert.equal(E.seatsOf('duo', ['甲', '乙'], true)[2].name, '乙'); assert.equal(newGame(1, 'x', 'duo', undefined, 8, false, 'mid', null, true).guest, undefined);
+  assert.deepEqual(mk(5).hands, newGame(5).hands); assert.equal(E.restore({ ...copy(mk(5)), guest: 1 }), null); assert.equal(E.restore({ ...copy(newGame(5, 'x', 'duo')), guest: true }), null); assert.equal(D.ai.favorite(2, true), '寓意'); assert.equal(D.ai.favorite(2), '动作');
+  for (const lv of ['easy', 'mid', 'hard']) for (let s = 0; s < 40; s++) {
+    let g = mk(s, lv); while (g.phase !== 'over') { assert.deepEqual(E.restore(copy(g)), g);
+      if (pending(g).includes(2) && g.phase !== 'compose') { const f = copy(g), v = (x) => D.ai.decide(viewFor(x, 2), 9), [a, b] = [0, 1, 3].filter((i) => f.subs[i] !== null || g.phase === 'submit'); [f.hands[a], f.hands[b]] = [f.hands[b], f.hands[a]]; if (g.phase === 'vote') f.order = f.order.map((i) => (i === a ? b : i === b ? a : i)), [f.subs[a], f.subs[b]] = [f.subs[b], f.subs[a]]; assert.deepEqual(v(f), v(g)); }
+      g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); }
+    for (const h of g.history) { const m = D.ai.explain(h, 2, 'solo', lv, true); if (m) { why++; assert.notEqual(m.why, 'old'); assert.notEqual(m.why, 'guess'); if (m.kind) assert(m.fav === 'idea'); } }
+  }
+  assert(why > 100);
+  for (let s = 0; s < N; s++) { let g = mk(s * 7 + 1); while (g.phase !== 'over') g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); const m = Math.max(...g.scores), k = g.scores.filter((x) => x === m).length; g.scores.forEach((x, i) => { if (x === m) win[i] += 1 / k / N; }); }
+  assert(win.every((x) => x > 0.2 && x < 0.3), win.join());
+});
+test('同图异梦：人写的和机器挑的凑满四句，不重句、不用牵强的；换图、盖章、存取都对，旧点击和坏存档拒绝', () => {
+  const W = D.write, go = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert(r.ok, r.error); assert.deepEqual(W.restore(copy(r.book)), r.book); return r.book; }, no = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert.equal(r.ok, false); assert.equal(r.book, b); return r.error; };
+  for (const [mode, people] of [['solo', 1], ['duo', 2], ['trio', 3], ['quad', 4]]) for (let s = 0; s < 80; s++) {
+    let b = W.create(s, 'b', mode, undefined, s % 3 ? undefined : 'home'); assert.deepEqual(b, W.create(s, 'b', mode, undefined, s % 3 ? undefined : 'home')); if (s % 2) b = go(b, 'swap');
+    while (b.phase !== 'over') {
+      assert.equal(b.lines.filter((x) => x === null).length, people); assert.equal(no(b, 'open'), 'wrong-phase'); assert.equal(no(b, 'write', { text: '  ' }), 'bad-line'); assert.equal(no(b, 'write', { text: '长'.repeat(21) }), 'bad-line');
+      for (let k = 0; k < people; k++) { assert.equal(W.fresh(b), k === 0); if (k) assert.equal(no(b, 'swap'), 'wrong-phase'); const seq = b.seq; b = go(b, 'draft', { text: '草稿' }); b = go(b, 'write', { text: `第${b.pages.length}张${k}` }); assert.equal(b.draft, ''); assert.equal(W.act(b, { type: 'write', seq, text: '旧' }).error, 'stale-seq'); }
+      assert.equal(b.phase, 'guess'); assert.equal(no(b, 'gem', { no: 0 }), 'wrong-phase'); b = go(b, 'open'); b = go(b, 'gem', { no: 1 }); b = go(b, 'gem', { no: 1 }); assert.equal(b.pages.at(-1).gem, undefined); b = go(b, 'gem', { no: 2 }); assert.equal(no(b, 'gem', { no: 4 }), 'wrong-phase'); b = go(b, 'next');
+    }
+    const lines = b.pages.flatMap((p) => p.lines); assert.equal(b.pages.length, 3); assert.equal(new Set(b.pages.map((p) => p.card)).size, 3); assert.equal(new Set(lines).size, 12);
+    for (const p of b.pages) p.lines.forEach((l) => { if (D.lineOf(l).cards) assert(D.lineOf(l).cards.includes(p.card) && !D.isLoose(p.card, l), p.card + l); });
+  }
+  let b = W.create(1, 'b', 'quad'); for (const t of ['一样', '甲', '一样', '乙']) b = go(b, 'write', { text: t }); b = go(b, 'open'); assert.deepEqual(W.twins(b.pages[0]), [0, 2]);
+  for (const bad of [null, {}, { ...copy(b), phase: 'x' }, { ...copy(b), order: [0, 0, 1, 2] }, { ...copy(b), at: 99 }, { ...copy(b), lines: [null, 's01', 's02', 's03'] }, { ...copy(b), pages: [] }, { ...copy(b), phase: 'over' }]) assert.equal(W.restore(bad), null);
+  let c = W.create(1, 'b', 'solo'), n = 0; while (W.act(c, { type: 'swap', seq: c.seq }).ok) { c = W.act(c, { type: 'swap', seq: c.seq }).book; n++; } assert.equal(n, 77); for (let i = 0; i < 3; i++) for (const [t, x] of [['write', { text: '好' + i }], ['open'], ['next']]) c = go(c, t, x); assert.equal(c.phase, 'over');
 });
 test('称呼与“最妙”章：清掉危险字符，只留念不计分', () => {
   const N = D.engine.cleanNames;

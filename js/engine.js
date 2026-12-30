@@ -32,6 +32,8 @@
   };
   const isMode = (m) => Object.prototype.hasOwnProperty.call(TABLES, m), PEOPLE = { solo: 1, duo: 2, trio: 3, quad: 4 };
   const SEATS = TABLES.solo;
+  // 单人局的第三席有两位机器轮着来：小潮，或看重寓意的阿远（guest）
+  const GUEST = SEATS.map((s, i) => (i === 2 ? seat('阿远', 'ai', '◆') : s));
   // 多人局可以改称呼。引号、尖括号一律去掉，界面可直接拼进页面
   const cleanName = (s) => Array.from(String(s === undefined || s === null ? '' : s).replace(/[<>&"'`\s\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '')).slice(0, 4).join('');
   // 空着、和机器同名、或几个人重名的，都换回甲乙丙丁里还没人用的一个
@@ -41,7 +43,8 @@
     out.forEach((x, i) => { if (x === null) out[i] = [spare[i], ...spare].find((y) => !out.includes(y)); });
     return out;
   }
-  function seatsOf(mode, names) {
+  function seatsOf(mode, names, guest) {
+    if (guest && mode === 'solo') return GUEST;
     const t = isMode(mode) ? TABLES[mode] : SEATS; let k = 0;
     return t !== SEATS && names ? t.map((s) => (s.kind === 'ai' ? s : Object.assign({}, s, { name: names[k++] }))) : t;
   }
@@ -62,10 +65,10 @@
     const top = shuffle(all.slice(0, need), r.rng); return { list: top.list.concat(all.slice(need)), rng: top.rng };
   }
 
-  function newGame(seed, gameId, mode, names, rounds, team, level, theme) {
+  function newGame(seed, gameId, mode, names, rounds, team, level, theme, guest) {
     seed = seed >>> 0; rounds = D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS; theme = D.isTheme(theme) ? theme : null;
     const r = stack(seed, theme, rounds); if (!isMode(mode)) mode = 'solo';
-    return Object.assign(mode !== 'solo' ? { names: cleanNames(names, PEOPLE[mode]) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), theme ? { theme } : {}, {
+    return Object.assign(mode !== 'solo' ? { names: cleanNames(names, PEOPLE[mode]) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), theme ? { theme } : {}, guest && mode === 'solo' ? { guest: true } : {}, {
       gameId: gameId || 'g' + seed.toString(36), seed, mode, rng: r.rng,
       round: 1, rounds, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
@@ -235,7 +238,7 @@
   function viewFor(st, seat) {
     const waiting = pending(st);
     return JSON.parse(JSON.stringify({
-      level: st.level, gameId: st.gameId, mode: st.mode, round: st.round, rounds: st.rounds, phase: st.phase, speaker: st.speaker, seq: st.seq, seat,
+      level: st.level, guest: st.guest, gameId: st.gameId, mode: st.mode, round: st.round, rounds: st.rounds, phase: st.phase, speaker: st.speaker, seq: st.seq, seat,
       handCounts: st.hands.map((h) => h.length), scores: st.scores, history: st.history,
       waiting, canAct: waiting.includes(seat),
       publicLine: st.line, hand: st.hands[seat], draft: st.drafts[seat], myCard: st.subs[seat],
@@ -255,7 +258,7 @@
       const ids = D.CARDS.slice(0, size).map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
       need(typeof x.gameId === 'string' && isMode(x.mode) && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
       need(x.team === undefined || (x.team === true && x.mode === 'duo')); const kind = kindOf(x);
-      need(x.level === undefined || x.level === 'easy' || x.level === 'hard'); need(x.theme === undefined || D.isTheme(x.theme));
+      need(x.level === undefined || x.level === 'easy' || x.level === 'hard'); need(x.theme === undefined || D.isTheme(x.theme)); need(x.guest === undefined || (x.guest === true && x.mode === 'solo'));
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
       const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
       need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));
@@ -289,5 +292,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { bond, honours, moments, SAY_MAX, free, isMode, PEOPLE, nextHuman, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
+  D.engine = { bond, honours, moments, SAY_MAX, free, isMode, PEOPLE, nextHuman, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits, stack };
 })(typeof window !== 'undefined' ? window : globalThis);
