@@ -28,14 +28,24 @@
     solo: [seat('你', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('小潮', 'ai', '◆'), seat('石头', 'ai', '■')],
     duo: [seat('甲', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('乙', 'human', '◆'), seat('石头', 'ai', '■')]
   };
-  const SEATS = TABLES.solo, seatsOf = (mode) => TABLES[mode] || SEATS;
+  const SEATS = TABLES.solo;
+  // 双人局可以改称呼。引号、尖括号一律去掉，界面可直接拼进页面
+  const cleanName = (s) => Array.from(String(s === undefined || s === null ? '' : s).replace(/[<>&"'`\s\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '')).slice(0, 4).join('');
+  function cleanNames(list) {
+    const [a, b] = [0, 1].map((i) => cleanName(list && list[i])), bad = (x) => !x || x === '阿灯' || x === '石头';
+    return a === b ? ['甲', '乙'] : [bad(a) ? (b === '甲' ? '乙' : '甲') : a, bad(b) ? (a === '乙' ? '甲' : '乙') : b];
+  }
+  function seatsOf(mode, names) {
+    const t = TABLES[mode] || SEATS;
+    return mode === 'duo' && names ? t.map((s, i) => (i % 2 ? s : Object.assign({}, s, { name: names[i / 2] }))) : t;
+  }
 
   const HAND = 4, EMPTY = () => [null, null, null, null];
 
-  function newGame(seed, gameId, mode) {
+  function newGame(seed, gameId, mode, names) {
     seed = seed >>> 0;
     const r = shuffle(D.CARDS.map((c) => c.id), seed);
-    return {
+    return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, {
       gameId: gameId || 'g' + seed.toString(36), seed, mode: mode === 'duo' ? 'duo' : 'solo', rng: r.rng,
       round: 1, rounds: D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
@@ -43,7 +53,7 @@
       order: null,       // order[牌面编号] = 作者席位，揭晓前只有裁判知道
       votes: EMPTY(),    // votes[席位] = 牌面编号
       scores: [0, 0, 0, 0], history: []
-    };
+    });
   }
 
   // 还欠一次确认的席位
@@ -88,6 +98,16 @@
       return done({ phase: 'compose', round: st.round + 1, speaker, deck, hands, drafts: EMPTY(), line: null, subs: EMPTY(), order: null, votes: EMPTY() });
     }
 
+    // 双人局揭晓后给一张图盖“最妙”章，再点一次撤掉。只留念，不计分
+    if (a.type === 'gem') {
+      if (st.phase !== 'reveal' || st.mode !== 'duo') return no('wrong-phase');
+      if (!SEATS[a.seat] || seatsOf(st.mode)[a.seat].kind !== 'human') return no('wrong-seat');
+      if (![0, 1, 2, 3].includes(a.no)) return no('no-such-card');
+      const h = Object.assign({}, st.history[st.round - 1]);
+      if (h.gem === a.no) delete h.gem; else h.gem = a.no;
+      return done({ history: st.history.slice(0, -1).concat(h) });
+    }
+
     if (!['compose', 'submit', 'vote'].includes(st.phase)) return no('wrong-phase');
     if (!pending(st).includes(a.seat)) return no('wrong-seat'); // 含重复交图、改票、说书人投票
     const draft = st.drafts[a.seat];
@@ -100,8 +120,8 @@
         }
         if (!st.hands[a.seat].includes(a.card)) return no('not-in-hand');
         if (st.phase === 'submit') return done({ drafts: put(st.drafts, { card: a.card }) });
-        const line = D.lineById[a.line];
-        if (!line || !line.cards.includes(a.card)) return no('line-mismatch');
+        const line = D.lineOf(a.line);
+        if (!line || (line.cards ? !line.cards.includes(a.card) : st.mode !== 'duo')) return no('line-mismatch'); // 自写句只在双人局可用
         if (st.history.some((h) => h.line === a.line)) return no('line-used'); // 一局里每句只用一次
         return done({ drafts: put(st.drafts, { card: a.card, line: a.line }) });
       }
@@ -155,6 +175,7 @@
   function restore(x) {
     try {
       const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
+      const fits = (id, card) => { const l = D.lineOf(id); return !!l && (l.cards ? l.cards.includes(card) : x.mode === 'duo'); };
       const need = (c) => { if (!c) throw new Error('存档无效'); };
       const ids = D.CARDS.map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
       need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && x.rounds === D.ROUNDS);
@@ -167,20 +188,21 @@
       const played = x.history.slice(0, x.round - 1).flatMap((h) => h.options.map((o) => o.card));
       need(sameSet([...x.hands.flat(), ...x.deck, ...x.subs.filter((c) => c !== null), ...played], ids));
       four.forEach((i) => need(x.hands[i].length + (x.subs[i] === null ? 0 : 1) === HAND));
-      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : D.lineById[x.line].cards.includes(x.subs[x.speaker]));
+      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : fits(x.line, x.subs[x.speaker]));
       need(drawn ? sameSet(x.order, four) && x.subs.every((c) => c !== null) : x.order === null && x.votes.every((v) => v === null));
       x.votes.forEach((v, i) => need(v === null ? !settled || i === x.speaker : four.includes(v) && i !== x.speaker && x.order[v] !== i));
       let total = [0, 0, 0, 0];
       const history = x.history.map((h, k) => {
-        need(h.round === k + 1 && h.speaker === k % 4 && D.lineById[h.line] && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]));
+        need(h.round === k + 1 && h.speaker === k % 4 && D.lineOf(h.line) && (x.mode === 'duo' || D.lineById[h.line]) && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]));
         h.votes.forEach((v, i) => need(i === h.speaker ? v === null : four.includes(v) && h.options[v].author !== i));
         const res = score(h.speaker, h.votes.map((v) => (v === null ? null : h.options[v].author)));
         total = total.map((n, i) => n + res.rows[i].total);
-        return { round: h.round, speaker: h.speaker, line: h.line, votes: h.votes, scores: total, options: h.options, outcome: res.outcome, hits: res.hits, rows: res.rows };
+        need(h.gem === undefined || (x.mode === 'duo' && four.includes(h.gem)));
+        return Object.assign({ round: h.round, speaker: h.speaker, line: h.line, votes: h.votes, scores: total, options: h.options, outcome: res.outcome, hits: res.hits, rows: res.rows }, h.gem === undefined ? {} : { gem: h.gem });
       });
       if (settled) need(JSON.stringify(history[x.round - 1].votes) === JSON.stringify(x.votes));
       need(total.every((n, i) => n === x.scores[i]));
-      const st = JSON.parse(JSON.stringify(Object.assign({}, x, { history, drafts: EMPTY() })));
+      const st = JSON.parse(JSON.stringify(Object.assign({}, x, { history, drafts: EMPTY() }, x.mode === 'duo' ? { names: cleanNames(x.names) } : {})));
       // 草稿重新走一遍裁判，不合法就丢掉
       x.drafts.forEach((d, i) => {
         if (!d) return;
@@ -191,5 +213,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { SEATS, seatsOf, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor };
+  D.engine = { SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -8,12 +8,13 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
+  let release = (f, b) => b; const lost = []; // release：模拟发布新版；lost：服务器收到的无效请求
   const server = http.createServer((q, s) => {
     let p = decodeURIComponent(new URL(q.url, 'http://x').pathname);
     if (!p.startsWith('/dream/')) { s.writeHead(404); return s.end(); }
     p = path.join(root, p.slice(7) || 'index.html');
-    if (!p.startsWith(root) || !fs.existsSync(p)) { s.writeHead(404); return s.end(); }
-    s.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' }); s.end(fs.readFileSync(p));
+    if (!p.startsWith(root) || !fs.existsSync(p)) { lost.push(q.url); s.writeHead(404); return s.end(); }
+    s.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' }); s.end(release(p, fs.readFileSync(p)));
   }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}/dream/`;
@@ -53,7 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const bad = await js(`(()=>{const top=[...document.querySelectorAll('dialog[open]')].pop()||document.getElementById('app');const out=[];
         const page=!top.matches('dialog'),long=page&&document.querySelector('.stick');
         if(page&&!long&&document.documentElement.scrollHeight>innerHeight+1)out.push('纵向滚动 '+document.documentElement.scrollHeight);
-        for(const b of top.querySelectorAll('button:not([hidden]),summary')){if(long&&!b.closest('.stick'))b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect(),n=(b.dataset.act||'summary')+':'+b.textContent.trim();
+        for(const b of top.querySelectorAll('button:not([hidden]),summary')){if(long&&!b.closest('.stick'))b.scrollIntoView({block:'center'});if(b.closest('.pv-strip')&&getComputedStyle(b.closest('.pv-strip')).display==='none')continue;const r=b.getBoundingClientRect(),n=(b.dataset.act||'summary')+':'+b.textContent.trim();
           if(r.width<44||r.height<44)out.push('小热区 '+n+' '+r.width+'x'+r.height);
           if(b.classList.contains('slip'))continue;
           if(r.left<0||r.right>innerWidth||r.top<0||r.bottom>innerHeight)out.push('越界 '+n);
@@ -76,6 +77,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
       await fresh();
       await audit('home');
+      await tap('[data-act=demo]'); await audit('demo'); await tap('[data-act=menu-close]');
       await twice('[data-mode=solo]'); assert.equal(await open('preview'), false, '双击开始不应误开图');
       await audit('hand');
       assert.equal(await js(`document.querySelectorAll('.card').length`), 4);
@@ -146,7 +148,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const why = await js(`[...document.querySelectorAll('.why li')].map(e=>e.textContent)`);
         assert.equal(why.length, wrong.length);
         for (const x of wrong) { const t = why.find((y) => y.includes(' ' + x.name)); assert(t && (t.includes(x.no + ' 号') || t.includes('哪张都对不上')), JSON.stringify([x, why])); }
-        assert.doesNotMatch(why.join(), /undefined|「」|null/); 
+        assert.doesNotMatch(why.join(), /undefined|「」|null/);
+        const all = await js(`[...document.querySelectorAll('.why-all')].map(e=>e.textContent).join()`); if (hits === 3) assert.match(all, /^答案对上了「.+」，最像的诱饵 [1-4] 号/); else assert.equal(all, '');
       };
       await sealed(); await audit('watch');
       { const a = await labels(); await reload(); assert.equal(await labels(), a, '刷新后牌面顺序不变'); assert.equal(await has('[data-act=open-votes]'), true, '刷新不会替人揭票'); }
@@ -155,6 +158,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await audit('reveal-1'); await checkReveal(0);
       if (shots) { await js(`scrollTo(0,1e5)`); fs.writeFileSync(path.join(shots, tag + '-reveal-end.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
 
+      const quick = async (...sels) => { for (const s of sels) await touch(await at(s)); await sleep(400); }; // 不等 350 毫秒，连续点不同按钮
       const enter = async (sel) => { await js(`document.querySelector(${JSON.stringify(sel)}).focus()`); await key('Enter', 13); };
       for (let r = 2; r <= 8; r++) {
         await twice('[data-act=next]'); assert.equal(await open('preview'), false, '双击下一轮不应误开图');
@@ -163,28 +167,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           // 用过的句子只能看不能选
           const used = await js(`JSON.parse(localStorage.getItem('dream-mailbox-1')).history.map(h=>Dream.lineById[h.line].text)`); await tap('.card');
           for (let i = 0; i < 4; i++) { assert(await js(`[...document.querySelectorAll('.slip')].every(e=>e.disabled===${JSON.stringify(used)}.includes(e.querySelector('span').textContent))`)); await tap('[data-act=pv-next]'); }
-          await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await sealed();
+          await quick('.slip:not(:disabled)', '#pv-send', '#confirm [data-act=lock]'); await sealed();
           await tap('[data-act=open-votes]'); await sleep(1500); await checkReveal(0); continue;
         }
         assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已交/g).length, 2, '机器已先暗交');
         await audit('submit-' + r);
+        if (r === 6) { await quick('.card[data-i="0"]', '#pv-send'); assert.equal(await open('preview'), false, '快速点击丢失'); await sealed(); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await quick(`.card[data-i="${(o + 1) % 4}"]`, '#pv-send'); await sleep(1300); await checkReveal(1); continue; }
         const go = w === 320 && r === 3 ? enter : tap; // 窄屏第 3 轮全程键盘
         await go('.card'); await audit('submit-big-' + r);
-        await go('#pv-send'); assert.equal(await open('confirm'), true);
-        if (r === 2) { // 取消再改选
-          await tap('[data-act=cf-close]'); await tap('[data-act=pv-close]'); assert.equal(await count('.card.picked'), 1); await audit('submit-draft');
+        if (r === 2) { // 看过的那张成为拟选，可取消再改选
+          await tap('[data-act=pv-close]'); assert.equal(await count('.card.picked'), 1); await audit('submit-draft');
           await tap('[data-act=clear]'); assert.equal(await count('.card.picked'), 0); assert.equal(await count('.card'), 4);
-          await tap('.card[data-i="1"]'); await tap('#pv-send');
-        }
-        await go('#confirm [data-act=lock]');
+          await tap('.card[data-i="1"]'); await tap('[data-act=pv-close]'); await twice('.screen [data-act=ask]'); // 回到四宫格也能直接交
+        } else await go('#pv-send');
+        assert.equal(await count('dialog[open]'), 0);
         assert.equal(await count('.card'), 4); await sealed(); assert.equal((await js(`document.querySelector('.seats').textContent`)).match(/已投/g).length, 2); await audit('vote-' + r);
         const own = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`);
         await go(`.card[data-i="${own}"]`); assert.equal(await js(`document.getElementById('pv-send').disabled`), true, '不能自投');
+        if (h >= 640) { // 对照条：点小图切大图，来回后仍停在要投的那张
+          assert.equal(await count('#pv-strip .thumb'), 4); await tap(`.thumb[data-i="${(own + 2) % 4}"]`); assert.match(await js(`document.getElementById('pv-title').textContent`), new RegExp(`^${(own + 2) % 4 + 1} 号`));
+          assert.equal(await js(`document.querySelector('.thumb[aria-current]').dataset.i`), String((own + 2) % 4)); await tap(`.thumb[data-i="${own}"]`); assert.equal(await js(`document.getElementById('pv-send').disabled`), true);
+        }
         await go('[data-act=pv-next]'); await audit('vote-big-' + r);
-        await go('#pv-send'); await audit('vote-confirm-' + r);
         const pick = (own + 1) % 4 + 1;
-        assert.match(await js(`document.getElementById('cf-title').textContent`), new RegExp(`${pick} 号`));
-        if (go === tap) await twice('#confirm [data-act=lock]'); else await go('#confirm [data-act=lock]');
+        assert.equal(await js(`document.getElementById('pv-send').textContent`), `确认投给 ${pick} 号`);
+        if (go === tap) await twice('#pv-send'); else await go('#pv-send');
         await sleep(1500); await audit('reveal-' + r); await checkReveal((r - 1) % 4);
         if (r === 3) { const a = await page(); await reload(); assert.equal(await page(), a, '揭晓后刷新不重复计分'); }
         assert.match(await js(`document.querySelectorAll('.card')[${pick - 1}].getAttribute('aria-label')`), /得票：你/);
@@ -198,23 +205,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.match(await js(`document.querySelector('.seats').textContent`), /0 分.*0 分.*0 分.*0 分/, '重开清零');
 
       // 双人同机：甲、乙坐一三席。每次交接都先看到遮屏，遮屏时页面里没有任何图和私密文字
-      await fresh(); await twice('[data-mode=duo]'); totals = [0, 0, 0, 0]; NAMES = ['甲', '阿灯', '乙', '石头'];
+      await fresh(); await tap('[data-mode=duo]'); await audit('names'); await js(`document.getElementById('name-0').value='';document.getElementById('name-1').value='乙'`); await twice('#mn-bar [data-act=start]'); totals = [0, 0, 0, 0]; NAMES = ['甲', '阿灯', '乙', '石头'];
       const cover = async (who, job) => {
         assert.equal(await js(`document.querySelector('h1').textContent`), '请把手机交给' + who); assert((await page()).includes(`我是${who}，开始${job}`));
-        assert.equal(await js(`document.querySelectorAll('dialog[open],.card,.stamp').length+document.getElementById('pv-art').innerHTML.length+document.getElementById('pv-lines').innerHTML.length+document.getElementById('cf-art').innerHTML.length+document.getElementById('cf-line').innerHTML.length`), 0, '遮屏残留私密内容');
+        assert.equal(await js(`document.querySelectorAll('dialog[open],.card,.stamp').length+document.getElementById('pv-art').innerHTML.length+document.getElementById('pv-lines').innerHTML.length+document.getElementById('pv-strip').innerHTML.length+document.getElementById('cf-art').innerHTML.length+document.getElementById('cf-line').innerHTML.length`), 0, '遮屏残留私密内容');
         assert.doesNotMatch(await js(`document.getElementById('app').innerHTML`), /「|aria-label="[^"]*张：/);
       };
       const take = () => twice('[data-act=take]');
-      const play = async (sel) => { await tap(sel); await tap('#pv-send'); await twice('#confirm [data-act=lock]'); };
-      const hands = {}, voteOther = async () => { await sealed(); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await play(`.card[data-i="${(o + 1) % 4}"]`); };
+      const play = async (sel) => { await tap(sel); await twice('#pv-send'); };
+      const OWN = '月亮<b>&等外婆回家', hands = {}, voteOther = async () => { await sealed(); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await play(`.card[data-i="${(o + 1) % 4}"]`); };
       const last = w === 320 ? 8 : 2;
       for (let r = 1; r <= last; r++) {
         const sp = (r - 1) % 4;
         if (r === 1) {
           await cover('甲', '出题'); await audit('duo-cover'); await reload(); await cover('甲', '出题'); await take(); assert.equal(await open('preview'), false, '双击接手不应误开图');
           hands.a = await labels(); await audit('duo-hand');
-          await tap('.card'); await tap('.slip:not(:disabled)'); await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`); await sleep(400);
-          await cover('甲', '出题'); await js(`delete document.hidden`); await take(); assert.equal(await count('.card.picked'), 1, '遮屏后草稿仍在');
+          await tap('.card'); assert.equal(await js(`document.getElementById('pv-send').textContent`), '先写或选一句'); await tap('#pv-own'); await cdp('Input.insertText', { text: OWN }); await sleep(100); await audit('own');
+          assert.equal(await js(`document.getElementById('pv-send').disabled`), false); await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`); await sleep(400);
+          await cover('甲', '出题'); await js(`delete document.hidden`); await take(); assert.equal(await js(`document.querySelector('.draft .q').textContent`), `「${OWN}」`, '遮屏后自写句仍在，特殊字符按原样显示');
           await tap('[data-act=ask]'); await twice('#confirm [data-act=lock]');
           await cover('乙', '交图'); await take(); hands.b = await labels(); assert(!hands.b.split(',').some((x) => hands.a.includes(x.slice(6)) && x.length > 12), '乙看到了甲的牌');
           await play('.card'); assert.equal(await count('.card'), 4); await voteOther(); // 同一人接着投票，不必再传
@@ -228,10 +236,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           if (r === 2) { await reload(); await cover('甲', '投票'); await take(); await voteOther(); await cover('乙', '投票'); await take(); await voteOther(); }
           else { await voteOther(); await cover('甲', '投票'); await take(); await voteOther(); }
         }
-        await sleep(1300); await checkReveal(sp); if (r < 3) await audit('duo-reveal-' + r);
+        await sleep(1300); await checkReveal(sp); if (r < 3) {
+          if (r === 1) assert.match(await page(), /机器从这句话里认出了「月、楼、等、归、怀念」/); assert.equal(await count('.gems .thumb'), 4);
+          await tap('.gems [data-i="1"]'); await tap('.gems [data-i="2"]'); assert.equal(await count('.gems [aria-pressed=true]'), 1); await audit('duo-reveal-' + r);
+          if (shots) { await js(`document.querySelector('.gems').scrollIntoView({block:'center'})`); fs.writeFileSync(path.join(shots, tag + '-talk.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
+        }
         await twice('[data-act=next]');
       }
-      if (last === 8) { assert.equal(await count('details'), 8); assert.match(await js(`document.querySelector('h1').textContent`), /[甲乙灯头]/); await audit('duo-over'); await tap('[data-act=again]'); await cover('甲', '出题'); await take(); assert.equal(await labels(), hands.a); }
+      if (last === 8) { assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 2); await audit('duo-over'); await tap('[data-act=again]'); await cover('甲', '出题'); await take(); assert.equal(await labels(), hands.a); }
 
       if (w === 320) { // 存储不可用：提示，但仍能玩
         const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window,'localStorage',{get(){throw new Error('off')}})` });
@@ -254,7 +266,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const D = globalThis.Dream, E = D.engine; let pairs = 0;
       const seen = async () => {
         const out = [await js(`document.body.innerHTML+JSON.stringify(Object.keys(window))+document.title`)];
-        for (let i = 0; i < 4; i++) { await tap(`.card[data-i="${i}"]`); out.push(await js(`document.getElementById('preview').outerHTML`)); if (!await js(`document.getElementById('pv-send').disabled`)) { await tap('#pv-send'); out.push(await js(`document.getElementById('confirm').outerHTML`)); await tap('[data-act=cf-close]'); } await tap('[data-act=pv-close]'); }
+        for (let i = 0; i < 4; i++) { await tap(`.card[data-i="${i}"]`); out.push(await js(`document.getElementById('preview').outerHTML`)); await tap('[data-act=pv-close]'); }
         return out.concat(await js(`document.body.innerHTML`));
       };
       for (let s = 1; pairs < 6; s++) {
@@ -265,12 +277,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       }
       console.log('✓ 作者泄漏：6 组对调，整页与大图逐字相同');
     }
+    { // 四字称呼加 20 字自写句，最窄屏下不撑破
+      tag = 'long'; const D = globalThis.Dream, E = D.engine; await size(320, 568);
+      let g = E.newGame(5, 'long', 'duo', ['小明同学', '外婆家的']); const go = (type, x) => { const r = E.act(g, { type, seat: 0, gameId: g.gameId, seq: g.seq, ...x }); assert(r.ok, r.error); g = r.state; };
+      go('draft', { card: g.hands[0][0], line: 'w:WWWWWWWWWWWWWWWWWWWW' }); go('lock'); while (g.phase === 'submit') g = D.ai.step(g, E.pending(g)[0]);
+      await put(g); await audit('cover'); await tap('[data-act=take]'); await audit('vote'); await tap('.card'); await audit('big');
+      while (g.phase !== 'reveal') g = D.ai.step(g, E.pending(g)[0]); await put(g); await audit('reveal');
+      const bad = await js(`[...document.querySelectorAll('.seats b,.seats span,.card .tag')].filter(e=>e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().right>e.parentNode.getBoundingClientRect().right+1).map(e=>e.textContent)`); assert.deepEqual(bad, []);
+      await size(390, 844); console.log('✓ 四字称呼与 20 字长句');
+    }
     { // 两个标签页：一边走了一步，另一边停手；接回来后是最新进度
       tag = 'tabs'; await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-mode=solo]'); await tap('.card');
       await js(`new Promise(r=>{const f=document.createElement('iframe');f.id='two';f.src=location.href;f.onload=r;document.body.append(f)})`); await sleep(500);
       await js(`(()=>{const d=document.getElementById('two').contentDocument;d.querySelector('.card').click();return new Promise(r=>setTimeout(()=>{d.querySelector('.slip').click();setTimeout(r,300)},500))})()`);
       assert.match(await page(), /另一个标签页/); assert.equal(await count('dialog[open]'), 0); assert.equal(await js(`document.getElementById('pv-art').innerHTML`), '');
-      await js(`document.getElementById('two').style.display='none'`); await audit('away'); await tap('[data-act=reclaim]'); assert.equal(await count('.card.picked'), 1);
+      await js(`document.getElementById('two').style.display='none'`); await sleep(400); await audit('away'); await tap('[data-act=reclaim]'); assert.equal(await count('.card.picked'), 1);
       await tap('[data-act=clear]'); assert.match(await js(`document.getElementById('two').contentDocument.getElementById('app').textContent`), /另一个标签页/);
       await js(`document.getElementById('two').remove()`); console.log('✓ 两个标签页不互相覆盖');
     }
@@ -287,8 +308,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600);
       await look('home'); await tap('[data-mode=solo]'); await look('hand'); await tap('.card'); await look('preview'); await tap('.slip'); await tap('[data-act=pv-close]'); await look('drafted');
       await tap('[data-act=ask]'); await look('confirm'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await sleep(1300); await look('reveal'); await tap('[data-act=next]'); await look('submit');
-      await tap('.card'); await look('big'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await look('vote'); console.log('✓ ' + tag);
+      await tap('.card'); await look('big'); await tap('#pv-send'); await look('vote'); console.log('✓ ' + tag);
     }
+    { // 离线缓存：关掉服务器后重新打开也能玩；发布新版后换新，旧版缓存清掉，别的项目的缓存不动
+      tag = 'offline'; await size(390, 844); await cdp('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+      const go = async () => { await cdp('Page.navigate', { url: 'about:blank' }); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(1200); }, port = server.address().port;
+      const ready = () => js(`navigator.serviceWorker.ready.then(()=>caches.keys())`), close = () => new Promise((r) => { server.close(r); server.closeAllConnections(); });
+      const version = () => js(`document.querySelector('script[src]').getAttribute('src').split('=')[1]`), now = Number(await version());
+      await js(`localStorage.clear();caches.open('other-project')`); await go(); assert.deepEqual((await ready()).sort(), ['dream-mailbox-' + now, 'other-project']);
+      const play = async () => { await tap('[data-mode=solo]'); await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); await sleep(1300); assert.equal(await count('.score tbody tr'), 4); await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('menu').innerText`), /断网也能打开/); await audit('menu'); await tap('[data-act=menu-close]'); };
+      await close(); await go(); await play(); await go(); assert.equal(await count('.score tbody tr'), 4, '断网重开后接着玩');
+      release = (p, b) => (/index\.html$|sw\.js$/.test(p) ? String(b).replaceAll('?v=' + now, '?v=' + (now + 1)).replace('VERSION = ' + now, 'VERSION = ' + (now + 1)) : b);
+      await new Promise((r) => server.listen(port, '127.0.0.1', r)); await go(); assert.equal(Number(await version()), now + 1, '联网时立刻用新版'); assert.equal(await count('.score tbody tr'), 4, '换版后存档仍在'); await sleep(1500);
+      assert.deepEqual((await ready()).sort(), ['dream-mailbox-' + (now + 1), 'other-project']);
+      await close(); await go(); assert.equal(Number(await version()), now + 1); assert.equal(await count('.score tbody tr'), 4);
+      await new Promise((r) => server.listen(port, '127.0.0.1', r)); console.log('✓ 断网打开、续玩、换版');
+    }
+    assert.deepEqual(lost, [], '服务器收到无效请求');
     assert.equal(problems.join('\n'), '', '控制台');
     assert.deepEqual(requests.filter((u) => !u.startsWith(base) && !u.startsWith('data:')), [], '站外请求');
     console.log('✓ 控制台无报错，请求 ' + requests.length + ' 次且全部在本站子路径');
@@ -298,6 +334,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       fs.writeFileSync(path.join(shots, 'cards.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
     }
   } catch (e) { console.error(e); code = 1; }
-  const gone = new Promise((r) => chrome.once('exit', r)); chrome.kill(); await gone; server.close();
+  const gone = new Promise((r) => chrome.once('exit', r)); chrome.kill('SIGKILL'); await gone; server.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); process.exit(code);
 })();
