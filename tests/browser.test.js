@@ -78,6 +78,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const net = (offline) => cdp('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     const reload = async () => { await net(false); await cdp('Page.reload'); await sleep(700); await net(true); };
     const fresh = async () => { await net(false); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(500); await js('localStorage.clear()'); await cdp('Page.reload'); await sleep(700); await net(true); }; // 载入后断网
+    const home = async () => { for (let i = 0; i < 100; i++) { if (await js(`document.readyState==='complete'&&!!document.querySelector('[data-act=rounds]')`)) return; await sleep(100); } throw new Error(tag + ' 首页没有出现'); }; // 机器忙时载入会慢，不按固定时间等
     const page = () => js(`document.getElementById('app').innerText`);
     const labels = () => js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label')).join()`);
     for (const [w, h] of [[320, 568], [390, 844], [430, 932]].filter((v) => !process.env.VIEW || process.env.VIEW === String(v[0]))) {
@@ -330,17 +331,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       console.log('✓ 作者泄漏：6 组对调，整页与大图逐字相同');
     }
     { // 快速局：选四轮，记住选择，走到总分；途中刷新直接亮完，减少动态效果时不分步
-      tag = 'quick'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600);
+      tag = 'quick'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home();
       assert.equal(await js(`document.querySelector('[data-act=rounds][aria-pressed=true]').dataset.n`), '8'); await tap('[data-n="4"]'); assert.equal(await count('[data-act=rounds][aria-pressed=true]'), 1); await audit('home');
-      await cdp('Page.reload'); await sleep(600); assert.equal(await js(`document.querySelector('[data-act=rounds][aria-pressed=true]').dataset.n`), '4'); await tap('[data-mode=solo]'); assert.match(await js(`document.querySelector('.note').textContent`), /共 4 轮/);
+      await cdp('Page.reload'); await sleep(300); await home(); assert.equal(await js(`document.querySelector('[data-act=rounds][aria-pressed=true]').dataset.n`), '4'); await tap('[data-mode=solo]'); assert.match(await js(`document.querySelector('.note').textContent`), /共 4 轮/);
       await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); assert.equal(await has('[data-act=skip]'), true); await cdp('Page.reload'); await sleep(600); assert.equal(await count('.score'), 1, '揭晓途中刷新应直接亮完');
       await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       for (let i = 2; i <= 4; i++) { await tap('[data-act=next]'); await tap('.card'); await tap('#pv-send'); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await tap(`.card[data-i="${(o + 1) % 4}"]`); await tap('#pv-send'); assert.equal(await count('.score'), 1); }
       await cdp('Emulation.setEmulatedMedia', { features: [] }); assert.equal(await js(`document.querySelector('[data-act=next]').textContent`), '看总分'); await tap('[data-act=next]'); assert.equal(await count('details'), 4); assert.match(await js(`document.querySelector('.bond').textContent`), /2 次机会|都没对上/); await audit('over');
       await tap('[data-act=again]'); assert.equal(await js(`JSON.parse(localStorage.getItem('${KEY}')).rounds`), 4); await size(390, 844); console.log('✓ 四轮快速局');
     }
+    { // 机器水平：首页选，记得住，写进存档；菜单和提示说明当前档，同牌重玩、换一局都不变，投错说明照样通顺
+      tag = 'level'; await size(320, 568); for (const [lv, note] of [['easy', /机器是新手。阿灯只看物件，小潮只看动作，石头只看气氛/], ['hard', /机器是老手。阿灯看重物件.*反而不投/]]) {
+        await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); assert.equal(await js(`document.querySelector('[data-act=level][aria-pressed=true]').dataset.n`), 'mid'); await tap('[data-act=rounds][data-n="4"]'); await tap(`[data-act=level][data-n=${lv}]`); assert.equal(await count('[data-act=level][aria-pressed=true]'), 1); await audit('home-' + lv);
+        await cdp('Page.reload'); await sleep(300); await home(); assert.equal(await js(`document.querySelector('[data-act=level][aria-pressed=true]').dataset.n`), lv, '记住上次选的水平'); await tap('[data-mode=solo]'); const saved = () => js(`JSON.parse(localStorage.getItem('${KEY}')).level`); assert.equal(await saved(), lv);
+        await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('mn-body').textContent`), note); await audit('menu-' + lv); await tap('[data-act=menu-close]');
+        for (let i = 1; i <= 4; i++) {
+          if (i === 1) { await tap('.card'); await tap('.slip'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); await tap('[data-act=open-votes]'); }
+          else { await tap('.card'); await tap('#pv-send'); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await tap(`.card[data-i="${(o + 1) % 4}"]`); await tap('#pv-send'); }
+          await settle(); const why = await js(`[...document.querySelectorAll('.why li')].map(e=>e.textContent).join()`); assert.doesNotMatch(why, /undefined|null|「」/); if (i === 2) { await cdp('Page.reload'); await sleep(600); assert.equal(await js(`[...document.querySelectorAll('.why li')].map(e=>e.textContent).join()`), why, '刷新后说明不变'); }
+          await tap('[data-act=next]');
+        }
+        await tap('summary'); await audit('over'); await tap('[data-act=again]'); assert.equal(await saved(), lv); assert.match(await js(`document.querySelector('.draft').textContent`), lv === 'easy' ? /只看物件/ : /看重物件/);
+      } await js('localStorage.clear()'); await size(390, 844); console.log('✓ 机器水平');
+    }
     { // 合作局：开局时选两人一队；合计比分、配合点评逐轮核对；回看、重玩仍是合作局
-      tag = 'team'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-n="4"]'); await tap('[data-mode=duo]');
+      tag = 'team'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await tap('[data-n="4"]'); await tap('[data-mode=duo]');
       assert.equal(await js(`document.querySelector('[data-act=team][aria-pressed=true]').dataset.n`), '0'); const before = await js(`document.getElementById('team-note').textContent`);
       await js(`document.getElementById('name-0').value='小明同学';document.getElementById('name-1').value='外婆家的'`); await tap('[data-act=team][data-n="1"]'); assert.equal(await js(`document.getElementById('name-0').value`), '小明同学', '切换赢法不应清掉称呼');
       assert.notEqual(await js(`document.getElementById('team-note').textContent`), before); await audit('names'); await tap('#mn-bar [data-act=start]');

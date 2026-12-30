@@ -46,10 +46,13 @@
   const TEAMS = [[0, 2], [1, 3]], sides = (scores) => TEAMS.map((t) => t.reduce((n, i) => n + scores[i], 0));
   const kindOf = (st) => (st.team ? 'team' : st.mode);
 
-  function newGame(seed, gameId, mode, names, rounds, team) {
+  // 机器水平只在不是“普通”时才记进局面，旧存档因此就是普通
+  const LEVELS = ['easy', 'mid', 'hard'], levelOf = (st) => st.level || 'mid', extra = (l) => (l === 'easy' || l === 'hard' ? { level: l } : {});
+
+  function newGame(seed, gameId, mode, names, rounds, team, level) {
     seed = seed >>> 0;
     const r = shuffle(D.CARDS.map((c) => c.id), seed);
-    return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, mode === 'duo' && team ? { team: true } : {}, {
+    return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), {
       gameId: gameId || 'g' + seed.toString(36), seed, mode: mode === 'duo' ? 'duo' : 'solo', rng: r.rng,
       round: 1, rounds: D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
@@ -183,7 +186,7 @@
   function viewFor(st, seat) {
     const waiting = pending(st);
     return JSON.parse(JSON.stringify({
-      gameId: st.gameId, mode: st.mode, round: st.round, rounds: st.rounds, phase: st.phase, speaker: st.speaker, seq: st.seq, seat,
+      level: st.level, gameId: st.gameId, mode: st.mode, round: st.round, rounds: st.rounds, phase: st.phase, speaker: st.speaker, seq: st.seq, seat,
       handCounts: st.hands.map((h) => h.length), scores: st.scores, history: st.history,
       waiting, canAct: waiting.includes(seat),
       publicLine: st.line, hand: st.hands[seat], draft: st.drafts[seat], myCard: st.subs[seat],
@@ -203,6 +206,7 @@
       const ids = D.CARDS.slice(0, size).map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
       need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
       need(x.team === undefined || (x.team === true && x.mode === 'duo')); const kind = kindOf(x);
+      need(x.level === undefined || x.level === 'easy' || x.level === 'hard');
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
       const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
       need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));
@@ -236,5 +240,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { bond, sides, kindOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
+  D.engine = { bond, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -14,11 +14,11 @@ const toVote = (seed) => { let g = toSubmit(seed); for (const s of [1, 2, 3]) g 
 const voteFor = (g, seat, author) => choose(g, seat, { no: g.order.indexOf(author) });
 const playAll = (seed, watch, mode, rounds) => { let g = newGame(seed, undefined, mode, undefined, rounds); while (g.phase !== 'over') { g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); if (watch) watch(g); } return g; };
 
-test('数据：72 图四类各 18 幅，108 句，每图六句、每句四图，图句至少共享一个标签', () => {
-  assert.equal(D.CARDS.length, 72); assert.equal(D.LINES.length, 108); assert.equal(D.DECKS.at(-1), D.CARDS.length); assert.equal(D.ROUNDS, 8);
-  for (const k of Object.keys(D.SCENES)) assert.equal(D.CARDS.filter((c) => c.scene === k).length, 18);
-  assert.equal(new Set(D.CARDS.map((c) => c.alt)).size, 72);
-  assert.equal(new Set(D.LINES.map((l) => l.text)).size, 108);
+test('数据：80 图四类各 20 幅，120 句，每图六句、每句四图，图句至少共享一个标签', () => {
+  assert.equal(D.CARDS.length, 80); assert.equal(D.LINES.length, 120); assert.equal(D.DECKS.at(-1), D.CARDS.length); assert.equal(D.ROUNDS, 8);
+  for (const k of Object.keys(D.SCENES)) assert.equal(D.CARDS.filter((c) => c.scene === k).length, 20);
+  assert.equal(new Set(D.CARDS.map((c) => c.alt)).size, 80);
+  assert.equal(new Set(D.LINES.map((l) => l.text)).size, 120);
   for (const c of D.CARDS) assert.equal(D.linesFor(c.id).length, 6, c.id);
   for (const l of D.LINES) {
     assert.equal(new Set(l.cards).size, 4, l.id);
@@ -72,11 +72,11 @@ test('一局里每句只用一次：重复用句被拒，任何手牌都还有�
   g = { ...ok(g, 'next'), speaker: 0 }; g.hands = [[card, ...g.hands[0].slice(1)], ...g.hands.slice(1)];
   assert.equal(act(g, A(g, 'draft', { card, line: used })).error, 'line-used');
   ok(g, 'draft', { card, line: D.linesFor(card).find((l) => l.id !== used).id });
-  // 穷举 1028790 种四张手牌：至少 12 句可选，多于前七轮用掉的 7 句
+  // 穷举 1581580 种四张手牌：至少 14 句可选，多于前七轮用掉的 7 句
   const at = Object.fromEntries(D.LINES.map((l, i) => [l.id, 1n << BigInt(i)])), m = D.CARDS.map((c) => D.linesFor(c.id).reduce((a, l) => a | at[l.id], 0n));
   const bits = (x) => { let k = 0; for (; x; x &= x - 1n) k++; return k; }; let min = 99;
-  for (let a = 0; a < 72; a++) for (let b = a + 1; b < 72; b++) for (let c = b + 1; c < 72; c++) { const x = m[a] | m[b] | m[c]; if (bits(x) >= min) continue; for (let d = c + 1; d < 72; d++) min = Math.min(min, bits(x | m[d])); }
-  assert.equal(min, 12);
+  for (let a = 0; a < 80; a++) for (let b = a + 1; b < 80; b++) for (let c = b + 1; c < 80; c++) { const x = m[a] | m[b] | m[c]; if (bits(x) >= min) continue; for (let d = c + 1; d < 80; d++) min = Math.min(min, bits(x | m[d])); }
+  assert.equal(min, 14);
 });
 test('拒绝非法交图：说书人再交、他人手牌、重复交', () => {
   let g = toSubmit(17);
@@ -140,8 +140,8 @@ test('穷举全部 108 种合法票型：分项与规则一致', () => {
 });
 test('整局：八轮四席各出题两次，前七轮后补牌、末轮不补，共用 44 图，结算不重复，同种子一致', () => {
   for (let s = 0; s < 200; s++) {
-    const g = playAll(s, (x) => { if (x.phase === 'compose') { assert(x.hands.every((h) => h.length === 4)); assert.equal(x.deck.length, 56 - 4 * (x.round - 1)); } });
-    assert.deepEqual(g.history.map((h) => h.speaker), [0, 1, 2, 3, 0, 1, 2, 3]); assert(g.hands.every((h) => h.length === 3)); assert.equal(g.deck.length, 28);
+    const g = playAll(s, (x) => { if (x.phase === 'compose') { assert(x.hands.every((h) => h.length === 4)); assert.equal(x.deck.length, 64 - 4 * (x.round - 1)); } });
+    assert.deepEqual(g.history.map((h) => h.speaker), [0, 1, 2, 3, 0, 1, 2, 3]); assert(g.hands.every((h) => h.length === 3)); assert.equal(g.deck.length, 36);
     assert.equal(new Set(g.history.flatMap((h) => h.options.map((o) => o.card))).size, 32);
     assert.deepEqual(g.scores, [0, 1, 2, 3].map((i) => g.history.reduce((a, h) => a + h.rows[i].total, 0)));
     assert.equal(act(g, A(g, 'next')).error, 'wrong-phase'); assert.deepEqual(g, playAll(s));
@@ -159,7 +159,7 @@ const setIoU = (a, b) => { const u = new Set([...a, ...b]).size; return u ? a.fi
 const slowFit = (c, l, w) => ['obj', 'act', 'mood'].reduce((n, k, i) => n + w[i] * setIoU(D.cardById[c].tags[k], D.lineById[l].tags[k]), 0);
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 test('贴合度：加权交并比，空并集算零，与另写的算式逐对一致', () => {
-  assert.deepEqual(TASTE.slice(1), [[9, 8, 1], [2, 5, 3], [7, 3, 8]]);
+  assert.deepEqual(TASTE.slice(1), [[9, 8, 1], [2, 5, 3], [7, 4, 8]]);
   for (const w of [[4, 3, 3], ...TASTE.slice(1)]) for (const c of D.CARDS) for (const l of D.LINES) {
     const n = fit(c.id, l.id, w); assert(Number.isInteger(n)); assert(near(n / 840, slowFit(c.id, l.id, w)));
   }
@@ -271,7 +271,7 @@ test('双人局：甲乙坐一、三席，机器不越权，误判说明不替�
 const { restore } = D.engine, copy = (x) => JSON.parse(JSON.stringify(x));
 test('退役句：出现过的编号都还查得到，不再发出，机器也不会拿来出题', () => {
   const ids = D.LINES.concat(D.RETIRED).map((l) => l.id); assert.equal(new Set(ids).size, ids.length);
-  assert.deepEqual(ids.map((x) => Number(x.slice(1))).sort((a, b) => a - b), Array.from({ length: 119 }, (_, i) => i + 1), '编号连续，换掉的句子要留存根');
+  assert.deepEqual(ids.map((x) => Number(x.slice(1))).sort((a, b) => a - b), Array.from({ length: 131 }, (_, i) => i + 1), '编号连续，换掉的句子要留存根');
   for (const l of D.RETIRED) { assert.equal(D.lineOf(l.id).text, l.text); for (const c of D.CARDS) { assert(!D.engine.fits('solo', c.id, l.id) && !D.engine.fits('duo', c.id, l.id)); assert(!D.linesFor(c.id).includes(l)); } }
 });
 test('牵强的图句：名单都是真实关联，每张图至少还有三句给机器；评审里的两个例子已改', () => {
@@ -294,14 +294,14 @@ test('旧存档：本轮或往轮用了退役句、改过关联的句子，都�
 test('快速局：四轮各出题一次，用 28 图，每一步可存取；局长只认四轮和八轮', () => {
   for (const mode of ['solo', 'duo']) for (let s = 0; s < 40; s++) {
     const g = playAll(s, (x) => assert.deepEqual(restore(copy(x)), x), mode, 4);
-    assert.deepEqual(g.history.map((h) => h.speaker), [0, 1, 2, 3]); assert.equal(g.deck.length, 44); assert(g.hands.every((h) => h.length === 3));
+    assert.deepEqual(g.history.map((h) => h.speaker), [0, 1, 2, 3]); assert.equal(g.deck.length, 52); assert(g.hands.every((h) => h.length === 3));
     assert.equal(D.engine.bond(g.history, 0, 2).asked, 2);
   }
   for (const n of [undefined, 0, 5, '4', 99]) assert.equal(newGame(1, 'x', 'solo', undefined, n).rounds, 8);
   const x = copy(newGame(1)); x.rounds = 6; assert.equal(restore(x), null);
 });
-test('旧存档：图库还是 48、56、64 张时开的局，每一步都读得回来，接着玩也只用当时的图', () => {
-  for (const size of [48, 56, 64]) {
+test('旧存档：图库还是 48、56、64、72 张时开的局，每一步都读得回来，接着玩也只用当时的图', () => {
+  for (const size of [48, 56, 64, 72]) {
     const more = D.CARDS.splice(size), saves = []; let end;
     try { for (const mode of ['solo', 'duo']) for (let s = 0; s < 40; s++) end = playAll(s, (x) => saves.push(copy(x)), mode); } finally { D.CARDS.push(...more); }
     for (const x of saves) assert.deepEqual(restore(copy(x)), x); assert.equal(end.deck.length, size - 44);
@@ -365,6 +365,57 @@ test('合作局：计分与对战局完全相同，两队合计对得上，每�
   assert.equal(put('w:星期二').error, 'line-mismatch'); assert(put('w:还记得那' + word).ok);
   const x = copy(run(true)[4]); for (const bad of [false, 1, 'a', null]) assert.equal(restore({ ...copy(x), team: bad }), null); assert.equal(restore({ ...copy(newGame(1)), team: true }), null);
   let r = choose(newGame(12, 'x', 'duo'), 0, { card, line: 'w:星期二' }); assert(restore(copy(r))); assert.equal(restore({ ...copy(r), team: true }), null);
+});
+test('机器水平：三档各按自己的办法交图、投票；存档只认三档，旧存档算普通；看不到的信息不影响动作', () => {
+  const E = D.engine, run = (seed, level, mode, watch) => { let g = newGame(seed, 'x', mode, undefined, 8, false, level); while (g.phase !== 'over') { if (watch) watch(g); g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); } return g; };
+  assert.deepEqual(newGame(5, 'x', 'solo', undefined, 8, false, 'mid'), newGame(5, 'x')); for (const x of [undefined, 'zz', 1]) assert(!('level' in newGame(5, 'x', 'solo', undefined, 8, false, x)));
+  for (const x of ['mid', 'zz', '', null, 1]) assert.equal(restore({ ...copy(newGame(5)), level: x }), null, String(x));
+  const T = ['obj', 'act', 'mood'], why = { easy: {}, hard: {} };
+  for (const level of ['easy', 'hard']) for (const mode of ['solo', 'duo']) for (let s = 0; s < 80; s++) {
+    const L = D.ai.LEVELS[level], end = run(s, level, mode, (g) => {
+      assert.deepEqual(restore(copy(g)), g); if (g.phase !== 'submit' && g.phase !== 'vote') return;
+      for (const seat of pending(g).filter((i) => E.seatsOf(mode)[i].kind === 'ai')) {
+        const v = viewFor(g, seat), d = decide(v, seedFor(g, seat)), vote = g.phase === 'vote', bot = E.seatsOf(mode)[g.speaker].kind === 'ai', line = D.lineOf(v.publicLine).tags;
+        const f = (c) => T.reduce((n, k, i) => { const a = D.cardById[c].tags[k], hit = line[k].filter((x) => a.includes(x)).length; return n + (line[k].length ? L.taste[seat][i] * (level === 'hard' ? hit / line[k].length : setIoU(a, line[k])) : 0); }, 0);
+        let pool = vote ? v.options.filter((o) => !o.mine).map((o) => o.card) : v.hand; if (vote && level === 'hard' && bot) { const calm = pool.filter((c) => percentile(c, v.publicLine) <= 0.94); if (calm.length) pool = calm; }
+        const got = vote ? v.options[d.no].card : d.card; assert(pool.includes(got)); for (const c of pool) assert(f(c) <= f(got) + 1e-9);
+        if (vote) { const [x, y] = [0, 1, 2, 3].filter((i) => i !== seat && i !== g.speaker), sw = (i) => (i === x ? y : i === y ? x : i), h = { ...g, order: g.order.map(sw), subs: g.subs.map((_, i) => g.subs[sw(i)]) }; assert.deepEqual(decide(viewFor(h, seat), seedFor(h, seat)), d); }
+      }
+    });
+    for (const h of end.history) for (const seat of [1, 3]) {
+      const m = explain(h, seat, mode, level); if (h.votes[seat] === null || h.rows[seat].hit) { assert.equal(m, null); continue; } why[level][m.why] = (why[level][m.why] || 0) + 1;
+      const ans = h.options.find((o) => o.author === h.speaker).card; if (m.why === 'wary') { assert(level === 'hard' && percentile(ans, h.line) > 0.94 && E.seatsOf(mode)[h.speaker].kind === 'ai'); continue; }
+      if (level === 'easy') { assert.notEqual(m.why, 'kin'); if (m.kind) assert.equal(m.kind, m.fav); else assert(m.only); } else assert.notEqual(m.why, 'purer');
+      if (m.why === 'more') assert(m.shared.length > m.other.length);
+    }
+  }
+  { // 机器出的题偏偏贴得过分（自己手里没有更合适的）：老手会避开它，说明里要讲清楚；人出的题不避
+    const line = 's03', by = D.CARDS.map((c) => c.id).sort((a, b) => percentile(b, line) - percentile(a, line)), ans = by[0], rest = by.slice(20, 23); assert(percentile(ans, line) > 0.94 && percentile(rest[0], line) <= 0.94);
+    const options = [ans, ...rest].map((card, i) => ({ card, author: [1, 0, 2, 3][i] })), view = { phase: 'vote', mode: 'solo', level: 'hard', seat: 3, speaker: 1, publicLine: line, options: options.map((o) => ({ card: o.card, mine: o.author === 3 })) };
+    const no = decide(view, 5).no; assert.notEqual(no, 0); assert.equal(decide({ ...view, speaker: 0 }, 5).no, 0); assert.equal(decide({ ...view, level: undefined }, 5).no, 0);
+    assert.equal(explain({ line, speaker: 1, votes: [0, null, 0, no], options }, 3, 'solo', 'hard').why, 'wary');
+  }
+  console.log('  错投原因：', JSON.stringify(why)); for (const i of [1, 2, 3]) for (const L of Object.values(D.ai.LEVELS)) assert.equal(T[L.taste[i].indexOf(Math.max(...L.taste[i]))], T[i - 1], '三档里各席最看重的一组不变');
+});
+test('机器水平：对着同一位“会读图的玩家”，新手最好赢，老手最难', () => {
+  // 代理玩家：四成把握直接认出答案，否则投最贴题的；出题在自己能用的图句里随机挑
+  const win = {}; for (const level of ['easy', 'mid', 'hard']) {
+    let w = 0, rng = 9; const N = 500, roll = () => { const r = D.engine.nextRandom(rng); rng = r.state; return r.value; };
+    for (let s = 0; s < N; s++) {
+      let g = newGame(s + 300, 'x', 'solo', undefined, 8, false, level);
+      while (g.phase !== 'over') {
+        if (g.phase === 'reveal') { g = ok(g, 'next'); continue; } const i = pending(g)[0]; if (i) { g = D.ai.step(g, i); continue; }
+        const v = viewFor(g, 0), used = v.history.map((h) => h.line); let x;
+        if (g.phase === 'compose') { const p = v.hand.flatMap((card) => D.linesFor(card).filter((l) => !used.includes(l.id) && !D.isLoose(card, l.id)).map((l) => ({ card, line: l.id }))); x = p[Math.floor(roll() * p.length)]; }
+        else if (g.phase === 'submit') x = { card: v.hand.slice().sort((a, b) => fit(b, v.publicLine) - fit(a, v.publicLine))[0] };
+        else x = { no: roll() < 0.4 ? g.order.indexOf(g.speaker) : [0, 1, 2, 3].filter((n) => !v.options[n].mine).sort((a, b) => fit(v.options[b].card, v.publicLine) - fit(v.options[a].card, v.publicLine))[0] };
+        g = choose(g, 0, x);
+      }
+      const m = Math.max(...g.scores); if (g.scores[0] === m) w += 1 / g.scores.filter((x) => x === m).length;
+    }
+    win[level] = w / N;
+  }
+  console.log('  代理玩家胜率：', JSON.stringify(win)); assert(win.easy > win.mid + 0.1 && win.mid > win.hard + 0.1);
 });
 test('称呼与“最妙”章：清掉危险字符，只留念不计分', () => {
   const N = D.engine.cleanNames;

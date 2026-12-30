@@ -46,6 +46,7 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 
 .length { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--line); }
 .length button { min-height: 44px; padding: 4px; font-size: 14px; color: var(--mute); border-radius: 6px; } .length b { font-size: 16px; }
+.length.three { grid-template-columns: repeat(3, 1fr); margin-top: 8px; } .three b { margin-right: 4px; }
 .length [aria-pressed=true] { background: var(--paper); color: var(--ink); }
 
 .bar.first { padding-bottom: 0; }
@@ -228,8 +229,8 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
 @media (max-height: 680px) { .home .fan { min-height: 150px; } .home .fan .stamp { width: 124px; } }
 @media (max-height: 600px) {
   .ask { padding: 6px 0; } .ask .note { display: none; } .cover .ask .note { display: block; }
-  .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 126px; }
-  .home .fan .stamp { width: 100px; }
+  .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 100px; }
+  .home .fan .stamp { width: 84px; } .home ol { font-size: 14px; line-height: 1.42; } .length { margin-top: 6px; } .length.three { margin-top: 6px; }
   .home.paused ol { display: none; }
   .pv-art { width: min(100%, 44dvh); }
 }

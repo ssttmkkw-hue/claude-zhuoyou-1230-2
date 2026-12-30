@@ -26,6 +26,9 @@
   const TEAM = 'dream-mailbox-team';
   let team = false; // 双人局上次选的是不是“两人一队”
   try { team = localStorage.getItem(TEAM) === '1'; } catch (e) { /* 用默认 */ }
+  const LEVEL = 'dream-mailbox-level', LEVEL_NAME = { easy: '新手', mid: '普通', hard: '老手' };
+  let level = 'mid'; // 机器水平，也记住上次选的
+  try { const x = localStorage.getItem(LEVEL); if (X.LEVELS.includes(x)) level = x; } catch (e) { /* 用默认 */ }
   let canSave = true, toastTimer = 0;
   function toast(t) { $('toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 5000); }
   function save() {
@@ -83,8 +86,8 @@
     if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a); else a[0] = Date.now();
     return a[0];
   }
-  function start(seed, mode, names, n, pair) {
-    game = X.newGame(seed, 'g' + randomSeed().toString(36), mode, names, n, pair); paused = null;
+  function start(seed, mode, names, n, pair, lv) {
+    game = X.newGame(seed, 'g' + randomSeed().toString(36), mode, names, n, pair, lv); paused = null;
     me = mode === 'duo' ? null : 0;
     if (!canSave) toast('浏览器不让保存，本局无法续玩');
     advance();
@@ -144,21 +147,23 @@
     else { const v = view(); ({ compose: renderPick, submit: renderPick, vote: renderPick, reveal: renderReveal, over: renderOver })[v.phase](v, moved); }
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
-  const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}看重${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
+  const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
+  const levelNote = () => `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
   function whyWrong(m) {
     const n = `${m.no + 1} 号`, kind = m.kind && D.ai.NAME[m.kind];
     if (m.why === 'guess') return m.shared.length ? `${n}和这句话都有${list(m.shared)}。` : `${n}和这句话没有共同点。`;
-    if (m.why === 'blank') return '哪张都对不上这句话，随手投的。';
-    if (m.why === 'tie') return `${n}和答案一样贴题，随手选了一张。`;
+    if (m.why === 'wary') return '答案太贴题了。老手觉得机器出题不会说得这么白，起了疑心，没敢投。';
+    if (m.why === 'blank') return m.only ? `只看${D.ai.NAME[m.only]}，哪张都对不上，随手投的。` : '哪张都对不上这句话，随手投的。';
+    if (m.why === 'tie') return `${m.only ? `只看${D.ai.NAME[m.only]}，` : ''}${n}和答案一样贴题，随手选了一张。`;
     if (m.why === 'kin') return `${n}和答案同样贴题，但句子里的「${m.kin[0]}」让人想到 ${n}里的「${m.kin[1]}」。`;
     if (m.kind !== m.fav) return `先看${D.ai.NAME[m.fav]}，${m.lead > 0 ? `${n}略占上风` : m.lead < 0 ? '答案略占上风' : '两张不分上下'}；再比${kind}，${whyWrong({ ...m, fav: m.kind }).replace(`${kind}上，`, '')}`;
     if (m.why === 'more') return `${kind}上，${n}对上了${list(m.shared)}，答案${m.other.length ? `只对上${list(m.other)}` : '一个也没对上'}。`;
     return m.shared.join() === m.other.join() ? `${n}和答案都对上了${list(m.shared)}，但 ${n}的其他${kind}更少，显得更贴题。`
       : `${n}对上了${list(m.shared)}，答案对上了${list(m.other)}，但 ${n}的其他${kind}更少，显得更贴题。`;
   }
-  const misses = (h) => seats().map((_, i) => D.ai.explain(h, i, game.mode)).filter(Boolean);
+  const misses = (h) => seats().map((_, i) => D.ai.explain(h, i, game.mode, game.level)).filter(Boolean);
   function whyAll(h) {
     const m = D.ai.explainAll(h); if (!m) return '';
     return `答案对上了${list(m.answer)}，最像的诱饵 ${m.no + 1} 号${m.decoy.length ? `${m.decoy.length < m.answer.length ? '只' : '也'}对上${list(m.decoy)}` : '一个也没对上'}。`;
@@ -181,9 +186,10 @@
     const on = paused && paused.phase !== 'over' ? paused : null;
     app.innerHTML = `<section class="screen home${on ? ' paused' : ''}">
       <div class="head"><h1>梦境投稿箱</h1><div class="tools">${album().length ? '<button class="link" data-act="album">剪贴簿</button>' : ''}${soundBtn()}</div><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
-      <div class="fan" aria-hidden="true">${stamp('c70', false)}${stamp('c71', false)}</div>
+      <div class="fan" aria-hidden="true">${stamp('c78', false)}${stamp('c75', false)}</div>
       <div>${RULES}
-      <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>${canSave ? '' : '<p class="note"><b class="warn">浏览器不让保存，本局无法续玩。</b></p>'}
+      <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>
+      <div class="length three" role="group" aria-label="机器水平">${X.LEVELS.map((x) => `<button data-act="level" data-n="${x}" aria-pressed="${x === level}"><b>${LEVEL_NAME[x]}</b>机器</button>`).join('')}</div>${canSave ? '' : '<p class="note"><b class="warn">浏览器不让保存，本局无法续玩。</b></p>'}
       ${on ? `<div class="bar first"><button class="btn main" data-act="resume">继续${on.team ? '双人合作' : on.mode === 'duo' ? '双人' : '单人'}局第 ${on.round} 轮</button></div>` : ''}
       <div class="bar"><button class="btn ${on ? 'ghost' : 'main'}" data-act="start" data-mode="solo">单人开局</button><button class="btn ghost" data-act="start" data-mode="duo">双人同机</button><button class="btn ghost menu" data-act="demo">示范</button></div></div></section>`;
   }
@@ -332,7 +338,7 @@
       ${v.history.some((h) => h.gem !== undefined) ? `<h2>最妙的联想</h2><ul class="gem-list">${v.history.filter((h) => h.gem !== undefined).map((h) => `<li>${stamp(h.options[h.gem].card)}<span><small>第 ${h.round} 轮，${seats()[h.options[h.gem].author].name}的图</small><b>「${text(h.line)}」</b><span class="ops">${posterBtn({ card: h.options[h.gem].card, line: h.line, day: today() })}</span></span></li>`).join('')}</ul>` : ''}
       <h2>本局回看</h2>
       ${v.history.map((h) => { const a = h.options.find((o) => o.author === h.speaker); return `<details><summary>${stamp(a.card)}<span><small>第 ${h.round} 轮，${seats()[h.speaker].name}出题，${h.hits} 人猜中</small><b>「${text(h.line)}」</b></span></summary>
-        <ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${seats()[h.options[n].author].name}的图。${whyWrong(D.ai.explain(h, s, game.mode))}`}</li>`)).join('')}</ul><p class="note">${whyAll(h)}${rarity(h)}</p>${scoreTable(h)}</details>`; }).join('')}
+        <ul>${h.votes.map((n, s) => (n === null ? '' : `<li>${seatName(s)} 投 ${n + 1} 号，${h.options[n].author === h.speaker ? '猜中' : `是${seats()[h.options[n].author].name}的图。${whyWrong(D.ai.explain(h, s, game.mode, game.level))}`}</li>`)).join('')}</ul><p class="note">${whyAll(h)}${rarity(h)}</p>${scoreTable(h)}</details>`; }).join('')}
       <div class="bar stick">${MENU}<button class="btn ghost" data-act="again">同牌重玩</button><button class="btn main" data-act="new">换一局</button></div></section>`;
   }
 
@@ -395,7 +401,7 @@
       const who = duo ? X.cleanNames([$('name-0').value, $('name-1').value]) : undefined;
       if (duo) try { localStorage.setItem(NAMES, JSON.stringify(who)); } catch (e) { /* 记不住就下次再填 */ }
       if (menuBox.open) menuBox.close();
-      const q = new URLSearchParams(location.search).get('seed'); start(/^\d{1,10}$/.test(q || '') ? Number(q) : randomSeed(), mode, who, rounds, duo && team);
+      const q = new URLSearchParams(location.search).get('seed'); start(/^\d{1,10}$/.test(q || '') ? Number(q) : randomSeed(), mode, who, rounds, duo && team, level);
     },
     team(b) {
       team = b.dataset.n === '1';
@@ -408,6 +414,11 @@
       rounds = Number(b.dataset.n);
       try { localStorage.setItem(ROUNDS, rounds); } catch (e) { /* 记不住就下次再选 */ }
       for (const x of app.querySelectorAll('[data-act=rounds]')) x.setAttribute('aria-pressed', String(x === b));
+    },
+    level(b) {
+      level = b.dataset.n;
+      try { localStorage.setItem(LEVEL, level); } catch (e) { /* 记不住就下次再选 */ }
+      for (const x of app.querySelectorAll('[data-act=level]')) x.setAttribute('aria-pressed', String(x === b));
     },
     resume() { game = paused; paused = null; me = game.mode === 'duo' ? null : 0; advance(); },
     reclaim() {
@@ -445,7 +456,7 @@
     gem(b) { if (send('gem', { no: Number(b.dataset.i) })) { if (game.history[game.round - 1].gem !== undefined) D.sound.play('seal'); render(); app.querySelectorAll('.gems .thumb')[b.dataset.i].focus({ preventScroll: true }); } },
     take() { me = turn(); guard(); render(true); },
     menu() {
-      sheet(`第 ${game.round} 轮，共 ${game.rounds} 轮`, `${RULES}${game.team ? `<p>${TEAM_RULE}</p>` : ''}<p>${tastes()}。</p><p>${canSave ? '进度已自动保存，刷新或关掉页面都能接着玩。' : '浏览器不让保存，本局无法续玩。'}${navigator.serviceWorker && navigator.serviceWorker.controller ? '游戏已存到本机，断网也能打开。' : ''}</p>${soundBtn()}`, '<button class="btn main" data-act="menu-close">继续玩</button><button class="btn ghost" data-act="home">回首页</button>');
+      sheet(`第 ${game.round} 轮，共 ${game.rounds} 轮`, `${RULES}${game.team ? `<p>${TEAM_RULE}</p>` : ''}<p>${levelNote()}</p><p>${canSave ? '进度已自动保存，刷新或关掉页面都能接着玩。' : '浏览器不让保存，本局无法续玩。'}${navigator.serviceWorker && navigator.serviceWorker.controller ? '游戏已存到本机，断网也能打开。' : ''}</p>${soundBtn()}`, '<button class="btn main" data-act="menu-close">继续玩</button><button class="btn ghost" data-act="home">回首页</button>');
     },
     'menu-close'() { menuBox.close(); },
     home() {
@@ -484,8 +495,8 @@
     'open-votes'() { advance(true, true); },
     skip() { guard(); play(null); },
     next() { if (now() - shownAt < 600) return; /* 本想点“直接看得分”，按钮刚好换了 */ const h = view().history[game.round - 1]; if (send('next')) { clip(h); me = game.mode === 'duo' ? null : 0; if (game.phase === 'over') D.sound.play('over'); advance(); } },
-    again() { start(game.seed, game.mode, game.names, game.rounds, game.team); },
-    new() { start(randomSeed(), game.mode, game.names, game.rounds, game.team); }
+    again() { start(game.seed, game.mode, game.names, game.rounds, game.team, game.level); },
+    new() { start(randomSeed(), game.mode, game.names, game.rounds, game.team, game.level); }
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');

@@ -6,18 +6,26 @@
   const KINDS = ['obj', 'act', 'mood'], NAME = { obj: '物件', act: '动作', mood: '气氛' };
   const EVEN = [4, 3, 3], BAND = [0.8, 0.94];
   // 按席位：权重依次对应物件、动作、气氛。阿灯几乎不看气氛，石头少看动作，两人才不会总投同一张。真人席不用偏好（双人局的第三席也是真人）。
-  const TASTE = [null, [9, 8, 1], [2, 5, 3], [7, 3, 8]];
+  const TASTE = [null, [9, 8, 1], [2, 5, 3], [7, 4, 8]];
+  /* 机器水平。新手只看自己最看重的一组，也不联想近义词；老手三组都顾到，只数句子里的词对上几个，不嫌图里东西多；
+     还知道机器出题从不说得太白（见 BAND），所以这轮由机器出题时，不投贴得过分的图。三档都只用公开信息，出题办法相同。权重里各席最看重的一组不变。 */
+  const LEVELS = {
+    easy: { taste: [null, [1, 0, 0], [0, 1, 0], [0, 0, 1]], kin: false },
+    mid: { taste: TASTE, kin: true },
+    hard: { taste: [null, [9, 6, 3], [6, 8, 4], [6, 4, 7]], kin: true, wide: true, wary: true }
+  };
+  const levelOf = (x) => LEVELS[x || 'mid'];
   const UNIT = 840; // 1 到 8 的公倍数：每组并集不超过 8 个标签时贴合度恒为整数，同分判断不受浮点误差影响
 
   const both = (card, line, k) => D.lineOf(line).tags[k].filter((x) => D.cardById[card].tags[k].includes(x));
-  // 三组各自的加权得分，空并集算零
-  function parts(card, line, w) {
+  // 三组各自的加权得分，空并集算零。wide：分母只算句子里的词
+  function parts(card, line, w, wide) {
     return KINDS.map((k, i) => {
-      const n = both(card, line, k).length, all = D.cardById[card].tags[k].length + D.lineOf(line).tags[k].length - n;
+      const n = both(card, line, k).length, said = D.lineOf(line).tags[k].length, all = wide ? said : D.cardById[card].tags[k].length + said - n;
       return all ? (w[i] * UNIT * n) / all : 0;
     });
   }
-  const fit = (card, line, w) => parts(card, line, w || EVEN).reduce((a, b) => a + b, 0);
+  const fit = (card, line, w, wide) => parts(card, line, w || EVEN, wide).reduce((a, b) => a + b, 0);
 
   // 固定公开样本库就是整副图库，与本局发牌无关。返回这张图的贴合度超过其余样本的比例。
   const samples = {};
@@ -39,27 +47,32 @@
   const tops = (list, f) => { const n = list.map(f), m = Math.max(...n); return list.filter((_, i) => n[i] === m); };
   const best = (list, f, rnd, then) => { const t = tops(list, f); return oneOf(then ? tops(t, then) : t, rnd); };
 
+  // 老手起疑：出题的是机器，这张图却贴题得超出机器出题的范围
+  const fishy = (L, mode, speaker, card, line) => !!L.wary && X.seatsOf(mode)[speaker].kind === 'ai' && percentile(card, line) > BAND[1];
+
   function decide(v, rnd) {
     if (v.phase === 'compose') { // 避开本局用过的句子，在超过样本 80% 到 94% 的图句对里按种子选一组；一组都没有就取最接近的
       const used = v.history.map((h) => h.line), pairs = [];
       for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id) && !D.isLoose(card, l.id)) pairs.push({ card, line: l.id });
       return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd);
     }
-    const w = TASTE[v.seat];
-    if (v.phase === 'submit') return { card: best(v.hand, (c) => fit(c, v.publicLine, w), rnd, (c) => kin(c, v.publicLine).length) };
-    const nos = v.options.map((_, i) => i).filter((i) => !v.options[i].mine);
-    return { no: best(nos, (i) => fit(v.options[i].card, v.publicLine, w), rnd, (i) => kin(v.options[i].card, v.publicLine).length) };
+    const L = levelOf(v.level), like = (c) => fit(c, v.publicLine, L.taste[v.seat], L.wide), then = (c) => (L.kin ? kin(c, v.publicLine).length : 0);
+    if (v.phase === 'submit') return { card: best(v.hand, like, rnd, then) };
+    const all = v.options.map((_, i) => i).filter((i) => !v.options[i].mine), fair = all.filter((i) => !fishy(L, v.mode, v.speaker, v.options[i].card, v.publicLine)), nos = fair.length ? fair : all;
+    return { no: best(nos, (i) => like(v.options[i].card), rnd, (i) => then(v.options[i].card)) };
   }
 
   /* 误判说明：只用揭晓后的公开记录，按该席投票时的同一套权重重算。猜中或未投票时返回 null。
-     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；tie 同分；blank 全都对不上；guess 真人，只列共同点 */
-  function explain(h, seat, mode) {
+     why：more 对上的标签更多；purer 标签不更多但无关内容更少；kin 同分但近义的词更多；tie 同分；blank 全都对不上；wary 老手嫌答案太贴题；guess 真人，只列共同点 */
+  function explain(h, seat, mode, level) {
     const no = h.votes[seat];
     if (no === null || h.options[no].author === h.speaker) return null;
-    const card = h.options[no].card, answer = h.options.find((o) => o.author === h.speaker).card, w = X.seatsOf(mode)[seat].kind === 'ai' && TASTE[seat];
+    const card = h.options[no].card, answer = h.options.find((o) => o.author === h.speaker).card, L = levelOf(level), w = X.seatsOf(mode)[seat].kind === 'ai' && L.taste[seat];
     if (!w) return { seat, no, why: 'guess', shared: KINDS.flatMap((k) => both(card, h.line, k)) };
-    const a = parts(card, h.line, w), b = parts(answer, h.line, w), gap = a.map((x, i) => x - b[i]);
-    if (gap.reduce((x, y) => x + y, 0) === 0) { const k = kin(card, h.line); if (k.length > kin(answer, h.line).length) return { seat, no, why: 'kin', kin: k[0] }; return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank' }; }
+    const a = parts(card, h.line, w, L.wide), b = parts(answer, h.line, w, L.wide), gap = a.map((x, i) => x - b[i]);
+    const lead = gap.reduce((x, y) => x + y, 0), odd = (c) => fishy(L, mode, h.speaker, c, h.line);
+    if (lead <= 0 && odd(answer) && !odd(card)) return { seat, no, why: 'wary' };
+    if (lead === 0) { const k = L.kin ? kin(card, h.line) : []; if (k.length && k.length > kin(answer, h.line).length) return { seat, no, why: 'kin', kin: k[0] }; return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank', only: level === 'easy' ? KINDS[w.indexOf(1)] : undefined }; }
     const kind = KINDS[gap.indexOf(Math.max(...gap))], shared = both(card, h.line, kind), other = both(answer, h.line, kind);
     const f = w.indexOf(Math.max(...w)); // 这台机器最看重的一组谁占上风。真正输在别的组时，界面要说清楚
     return { seat, no, why: shared.length > other.length ? 'more' : 'purer', kind, shared, other, fav: KINDS[f], lead: Math.sign(gap[f]) };
@@ -97,5 +110,5 @@
   }
 
   const favorite = (seat) => NAME[KINDS[TASTE[seat].indexOf(Math.max(...TASTE[seat]))]];
-  D.ai = { NAME, TASTE, fit, percentile, kin, decide, explain, explainAll, others, favorite, seedFor, step };
+  D.ai = { NAME, TASTE, LEVELS, fit, percentile, kin, decide, explain, explainAll, others, favorite, seedFor, step };
 })(typeof window !== 'undefined' ? window : globalThis);
