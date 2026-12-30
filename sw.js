@@ -1,7 +1,7 @@
 /* 离线缓存：首次载入后整站存到本机，断网也能打开。
    发布新版时，把 VERSION 与 index.html 里的 ?v= 一起加一；tests/engine.test.js 会核对两处一致。 */
 'use strict';
-const VERSION = 6, PREFIX = 'dream-mailbox-', CACHE = PREFIX + VERSION;
+const VERSION = 7, PREFIX = 'dream-mailbox-', CACHE = PREFIX + VERSION;
 const FILES = ['./'].concat(['css/style.css', 'js/data.js', 'js/art.js', 'js/engine.js', 'js/ai.js', 'js/ui.js'].map((f) => f + '?v=' + VERSION));
 
 self.addEventListener('install', (e) => {

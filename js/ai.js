@@ -63,6 +63,17 @@
     return { no, answer: tags(h.options[at]), decoy: tags(h.options[no]) };
   }
 
+  // 答案图的另外两种读法：从它的题库句里挑与原句、与彼此共同标签最少的两句，同数取编号小的
+  function others(h) {
+    const all = (id) => KINDS.flatMap((k) => D.lineOf(id).tags[k]), said = all(h.line), out = [];
+    const pool = D.linesFor(h.options.find((o) => o.author === h.speaker).card).map((l) => l.id).filter((id) => id !== h.line);
+    while (out.length < 2) {
+      const n = pool.map((id) => all(id).filter((x) => said.includes(x)).length), id = pool.splice(n.indexOf(Math.min(...n)), 1)[0];
+      out.push(id); said.push(...all(id));
+    }
+    return out;
+  }
+
   // 每次决策的种子只由局种子、轮次、阶段、席位决定，与他人的暗选无关
   const seedFor = (st, seat) => X.nextRandom(st.seed ^ Math.imul(st.round * 64 + ['compose', 'submit', 'vote'].indexOf(st.phase) * 8 + seat + 1, 0x9e3779b1)).state;
 
@@ -76,5 +87,5 @@
   }
 
   const favorite = (seat) => NAME[KINDS[TASTE[seat].indexOf(Math.max(...TASTE[seat]))]];
-  D.ai = { NAME, TASTE, fit, percentile, decide, explain, explainAll, favorite, seedFor, step };
+  D.ai = { NAME, TASTE, fit, percentile, decide, explain, explainAll, others, favorite, seedFor, step };
 })(typeof window !== 'undefined' ? window : globalThis);

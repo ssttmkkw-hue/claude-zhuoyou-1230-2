@@ -228,6 +228,13 @@ test('误判说明：机器每次错投都有依据，标签真实存在', () =>
   }
   console.log('  错投原因：', JSON.stringify(seen));
 });
+test('另外两种读法：都配得上答案图，不重复原句', () => {
+  for (let seed = 0; seed < 100; seed++) for (const h of playAll(seed).history) {
+    const card = h.options.find((o) => o.author === h.speaker).card, two = D.ai.others(h);
+    assert.equal(new Set([...two, h.line]).size, 3); for (const id of two) assert(D.lineById[id].cards.includes(card));
+  }
+});
+
 test('全猜中的说明：只在全猜中时出现，诱饵是均衡权重下最像的一张', () => {
   let k = 0;
   for (let s = 0; s < 300; s++) for (const h of playAll(s).history) {

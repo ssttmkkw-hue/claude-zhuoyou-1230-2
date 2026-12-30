@@ -206,7 +206,8 @@
       ${scoreTable(h)}<p class="note">${RULE[h.outcome]}另外，每骗到一票加 1 分。</p>
       ${misses(h).length ? `<h2>为什么投错</h2><ul class="why">${misses(h).map((m) => `<li><b class="s${m.seat}">${seatName(m.seat)}</b> ${whyWrong(m)}</li>`).join('')}</ul>` : ''}
       ${whyAll(h) ? `<h2>为什么全猜中</h2><p class="why-all">${whyAll(h)}</p>` : ''}
-      <p class="note">${rarity(h)}</p>${talk(h)}
+      <p class="note">${rarity(h)}</p>
+      <h2>同一张图，还能读成</h2><p class="others">${D.ai.others(h).map((l) => `「${phrase(l)}」`).join('<br>')}</p>${talk(h)}
       <div class="bar stick">${MENU}<button class="btn main" data-act="next">${last ? '看总分' : '下一轮'}</button></div>
       <svg class="wires" aria-hidden="true"></svg></section>`;
     drawWires(moved);
