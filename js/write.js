@@ -8,10 +8,10 @@
   // 图的顺序只由种子和主题决定
   const deckOf = (b) => X.stack(b.seed, b.theme, 4).list;
   const cardOf = (b) => deckOf(b)[b.at];
-  // 机器挑句：从这张图的题库句里，按各自的偏好排，前三句里按种子取一句。本册用过的、牵强的都不要
+  // 机器挑句：从这张图的题库句里，按各自的偏好排，前三句里按种子取一句。本册用过的、牵强的都不要；贴合度排不进图库前四成的，有别的可选时也不要
   function botLine(b, card, seat, taken) {
-    const all = D.linesFor(card).map((l) => l.id).filter((id) => !taken.includes(id)), fair = all.filter((id) => !D.isLoose(card, id)), n = (id) => D.ai.fit(card, id, D.ai.TASTE[seat]);
-    const top = (fair.length ? fair : all).sort((x, y) => n(y) - n(x) || (x < y ? -1 : 1)).slice(0, 3);
+    const all = D.linesFor(card).map((l) => l.id).filter((id) => !taken.includes(id)), fair = all.filter((id) => !D.isLoose(card, id)), near = fair.filter((id) => D.ai.percentile(card, id) >= 0.6), n = (id) => D.ai.fit(card, id, D.ai.TASTE[seat]);
+    const top = (near.length ? near : fair.length ? fair : all).sort((x, y) => n(y) - n(x) || (x < y ? -1 : 1)).slice(0, 3);
     return top[Math.floor(X.nextRandom((b.seed ^ Math.imul(b.at * 8 + seat + 1, 0x9e3779b1)) >>> 0).value * top.length)];
   }
   // 翻到一张新图：机器先写好，真人的位置空着
@@ -23,6 +23,11 @@
   function create(seed, id, mode, names, theme) {
     if (!X.isMode(mode)) mode = 'solo';
     return turnTo(Object.assign({ id, seed: seed >>> 0, mode, seq: 0, pages: [] }, mode === 'solo' ? {} : { names: X.cleanNames(names, X.PEOPLE[mode]) }, D.isTheme(theme) ? { theme } : {}), 0);
+  }
+  // 四句的先后按种子打乱。第一位真人的句子不和上一张落在同一个位置，免得一眼认出
+  function mix(b) {
+    const me = seatsOf(b).findIndex((s) => s.kind === 'human'), last = b.pages.length ? b.pages[b.pages.length - 1].order.indexOf(me) : -1;
+    for (let r = { rng: (b.seed ^ Math.imul(b.at + 1, 0x85ebca6b)) >>> 0 }; ;) { r = X.shuffle(FOUR, r.rng); if (r.list.indexOf(me) !== last) return r.list; }
   }
   const next = (b) => { const i = b.phase === 'write' ? b.lines.indexOf(null) : -1; return i < 0 ? null : i; }; // 轮到谁写
   const fresh = (b) => b.phase === 'write' && next(b) === seatsOf(b).findIndex((s) => s.kind === 'human'); // 还没有真人写过，图可以换
@@ -39,7 +44,7 @@
       const i = next(b), line = lineFor(a.text); if (i === null) return no('wrong-phase'); if (!line) return no('bad-line');
       const lines = b.lines.map((x, k) => (k === i ? line : x));
       if (lines.includes(null)) return done({ lines, draft: '' });
-      return done({ lines, draft: '', phase: 'guess', order: X.shuffle(FOUR, (b.seed ^ Math.imul(b.at + 1, 0x85ebca6b)) >>> 0).list });
+      return done({ lines, draft: '', phase: 'guess', order: mix(b) });
     }
     if (a.type === 'open') return b.phase === 'guess' ? done({ phase: 'open', pages: b.pages.concat({ card: cardOf(b), lines: b.lines, order: b.order }) }) : no('wrong-phase');
     if (a.type === 'gem') {

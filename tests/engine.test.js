@@ -588,7 +588,7 @@ test('阿远：只在单人局替下小潮，存档认得，看不到的信息�
   assert(win.every((x) => x > 0.2 && x < 0.3), win.join());
 });
 test('同图异梦：人写的和机器挑的凑满四句，不重句、不用牵强的；换图、盖章、存取都对，旧点击和坏存档拒绝', () => {
-  const W = D.write, go = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert(r.ok, r.error); assert.deepEqual(W.restore(copy(r.book)), r.book); return r.book; }, no = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert.equal(r.ok, false); assert.equal(r.book, b); return r.error; };
+  let weak = 0; const W = D.write, go = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert(r.ok, r.error); assert.deepEqual(W.restore(copy(r.book)), r.book); return r.book; }, no = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert.equal(r.ok, false); assert.equal(r.book, b); return r.error; };
   for (const [mode, people] of [['solo', 1], ['duo', 2], ['trio', 3], ['quad', 4]]) for (let s = 0; s < 80; s++) {
     let b = W.create(s, 'b', mode, undefined, s % 3 ? undefined : 'home'); assert.deepEqual(b, W.create(s, 'b', mode, undefined, s % 3 ? undefined : 'home')); if (s % 2) b = go(b, 'swap');
     while (b.phase !== 'over') {
@@ -596,9 +596,12 @@ test('同图异梦：人写的和机器挑的凑满四句，不重句、不用�
       for (let k = 0; k < people; k++) { assert.equal(W.fresh(b), k === 0); if (k) assert.equal(no(b, 'swap'), 'wrong-phase'); const seq = b.seq; b = go(b, 'draft', { text: '草稿' }); b = go(b, 'write', { text: `第${b.pages.length}张${k}` }); assert.equal(b.draft, ''); assert.equal(W.act(b, { type: 'write', seq, text: '旧' }).error, 'stale-seq'); }
       assert.equal(b.phase, 'guess'); assert.equal(no(b, 'gem', { no: 0 }), 'wrong-phase'); b = go(b, 'open'); b = go(b, 'gem', { no: 1 }); b = go(b, 'gem', { no: 1 }); assert.equal(b.pages.at(-1).gem, undefined); b = go(b, 'gem', { no: 2 }); assert.equal(no(b, 'gem', { no: 4 }), 'wrong-phase'); b = go(b, 'next');
     }
-    const lines = b.pages.flatMap((p) => p.lines); assert.equal(b.pages.length, 3); assert.equal(new Set(b.pages.map((p) => p.card)).size, 3); assert.equal(new Set(lines).size, 12);
+    const lines = b.pages.flatMap((p) => p.lines); assert.equal(b.pages.length, 3); assert.equal(new Set(b.pages.map((p) => p.card)).size, 3); assert.equal(new Set(lines).size, 12); { const at = b.pages.map((p) => p.order.indexOf(0)); assert(at[0] !== at[1] && at[1] !== at[2], '自己的句子不能连着两张在同一位置'); }
     for (const p of b.pages) p.lines.forEach((l) => { if (D.lineOf(l).cards) assert(D.lineOf(l).cards.includes(p.card) && !D.isLoose(p.card, l), p.card + l); });
+    for (const p of b.pages) p.lines.forEach((l) => { if (D.lineOf(l).cards && percentile(p.card, l) < 0.6) weak++; }); 
   }
+  assert(weak < 12, '对得勉强的句子只在没得选时出现：' + weak);
+  assert(D.isLoose('c44', 's102')); assert(D.engine.touches('c28', D.lineOf('w:晚安，世界的另一端')).includes('隔开'));
   let b = W.create(1, 'b', 'quad'); for (const t of ['一样', '甲', '一样', '乙']) b = go(b, 'write', { text: t }); b = go(b, 'open'); assert.deepEqual(W.twins(b.pages[0]), [0, 2]);
   for (const bad of [null, {}, { ...copy(b), phase: 'x' }, { ...copy(b), order: [0, 0, 1, 2] }, { ...copy(b), at: 99 }, { ...copy(b), lines: [null, 's01', 's02', 's03'] }, { ...copy(b), pages: [] }, { ...copy(b), phase: 'over' }]) assert.equal(W.restore(bad), null);
   let c = W.create(1, 'b', 'solo'), n = 0; while (W.act(c, { type: 'swap', seq: c.seq }).ok) { c = W.act(c, { type: 'swap', seq: c.seq }).book; n++; } assert.equal(n, D.CARDS.length - 3); for (let i = 0; i < 3; i++) for (const [t, x] of [['write', { text: '好' + i }], ['open'], ['next']]) c = go(c, t, x); assert.equal(c.phase, 'over');

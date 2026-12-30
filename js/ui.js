@@ -196,7 +196,8 @@
     const known = D.tagsOf(l), p = D.ai.percentile(a.card, h.line);
     const read = l.cards ? '' : known.length ? `机器从这句话里认出了${list(known)}。` : '机器没认出这句话里的词，全凭乱猜。';
     if (!known.length) return read;
-    return read + (p >= 0.95 ? '这句话说得直白，熟悉这张图的人一眼就能对上。' : p >= 0.75 ? '这句话和图对得上，也给别的图留了余地。' : p >= 0.5 ? '这句话绕了个弯，要多想一步。' : '这句话藏得很深，要懂出题人才猜得到。');
+    if (!l.cards && !X.touches(a.card, l).length) return `${read}可答案图里没有这些，机器只能随手投。这是机器认的词太少，不是话没说好。`;
+    return read + (l.cards ? '' : '只按这些词看：') + (p >= 0.95 ? '这句话说得直白，熟悉这张图的人一眼就能对上。' : p >= 0.75 ? '这句话和图对得上，也给别的图留了余地。' : p >= 0.5 ? '这句话绕了个弯，要多想一步。' : '图上能直接对上的不多，要靠联想。');
   }
   const RULES = '<ol><li>出题人给自己的图配一句话，其他人各交一张也像这句话的图。</li><li>四张混在一起，猜哪张是出题人的。</li><li>有人猜中、有人没猜中：出题人和猜中的人各得 3 分。</li><li>全猜中或全没猜中：出题人 0 分，其他人各得 2 分。</li><li>你的图骗到别人一票，再加 1 分。出题人不算。</li></ol>';
   /* 教学：亲手猜一次、出一次题。图、票和结果都是排好的，计分走真正的裁判。 */
@@ -311,13 +312,25 @@
         <div class="bar">${out}<button class="btn main" data-act="wr-write"></button></div></section>`;
       wrReady(); return;
     }
-    const open = b.phase === 'open', page = open ? b.pages[b.pages.length - 1] : { card: W.cardOf(b), lines: b.lines, order: b.order }, twins = open ? W.twins(page) : [];
+    const g = guesses(), open = b.phase === 'open', page = open ? b.pages[b.pages.length - 1] : { card: W.cardOf(b), lines: b.lines, order: b.order }, twins = open ? W.twins(page) : [];
     const bots = S.filter((s) => s.kind === 'ai').map((s) => s.name), taste = S.map((s, i) => (s.kind === 'ai' ? `${s.name}先看${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
-    app.innerHTML = `<section class="screen wr read"><div class="ask"><h1>${open ? (many ? '原来是这样写的' : '原来他们这样看') : '四句都在说这张图'}</h1><p class="note">${open ? '点一句最妙的盖章，收进首页的剪贴簿。' : many ? `先猜猜哪句是谁写的，说出口再揭开。${bots.length ? `有${bots.length > 1 ? '两' : '一'}句是${bots.join('和')}挑的。` : ''}` : `猜猜哪句是谁的：${taste}。`}</p></div>
+    app.innerHTML = `<section class="screen wr read"><div class="ask"><h1>${open ? (many ? '原来是这样写的' : '原来他们这样看') : '四句都在说这张图'}</h1><p class="note">${open ? '点一句最妙的盖章，收进首页的剪贴簿。' : many ? `先猜猜哪句是谁写的，说出口再揭开。${bots.length ? `有${bots.length > 1 ? '两' : '一'}句是${bots.join('和')}挑的。` : ''}` : `猜猜哪句是谁的，点一下填名字，不猜也行。${taste}。`}</p></div>
       <div class="pic">${stamp(page.card)}</div>
-      <div class="body">${page.order.map((i, k) => (open ? `<button class="slip" data-act="wr-gem" data-i="${i}" aria-pressed="${page.gem === i}"><b class="num">${page.gem === i ? '妙' : k + 1}</b>${said(page.lines[i])}<small>${S[i].mark} ${n(i)}</small></button>` : `<p class="slip"><b class="num">${k + 1}</b>${said(page.lines[i])}</p>`)).join('')}
-      ${twins.length ? `<p class="talk">${twins.map(n).join('和')}写了一模一样的话！</p>` : open && many ? `<p class="talk">${W.TALKS[(b.seed + b.at) % W.TALKS.length]}</p>` : ''}</div>
+      <div class="body">${page.order.map((i, k) => (open ? `<button class="slip" data-act="wr-gem" data-i="${i}" aria-pressed="${page.gem === i}"><b class="num">${page.gem === i ? '妙' : k + 1}</b>${said(page.lines[i])}<small>${S[i].mark} ${n(i)}${!many && g[i] ? (g[i] === i ? '，猜对' : `，你猜${n(g[i])}`) : ''}</small></button>` : many || i === 0 ? `<p class="slip"><b class="num">${k + 1}</b>${said(page.lines[i])}${many ? '' : '<small>● 你</small>'}</p>` : `<button class="slip" data-act="wr-guess" data-i="${i}"><b class="num">${k + 1}</b>${said(page.lines[i])}<small>${g[i] === null ? '谁写的？' : `猜${n(g[i])}`}</small></button>`)).join('')}
+      ${twins.length ? `<p class="talk">${twins.map(n).join('和')}写了一模一样的话！</p>` : open && !many && guessSay(S) ? `<p class="talk">${guessSay(S)}</p>` : open && many ? `<p class="talk">${W.TALKS[(b.seed + b.at) % W.TALKS.length]}</p>` : ''}</div>
       <div class="bar stick">${out}<button class="btn main" data-act="${open ? 'wr-next' : 'wr-open'}">${!open ? '揭开是谁写的' : b.pages.length < W.PAGES ? '下一张图' : '合上，看看这一本'}</button></div></section>`;
+  }
+  /* 单人时可以猜每句是谁挑的：点一句换一个名字，一个名字只用一次。不计分，只留在这一页，刷新就清掉。 */
+  let guess = [null, null, null, null], guessAt = '';
+  const guessKey = () => book.id + ':' + book.at;
+  function guesses() { if (guessAt !== guessKey()) { guessAt = guessKey(); guess = [null, null, null, null]; } return guess; }
+  function guessNext(i) {
+    const g = guesses(), free = [1, 2, 3].filter((s) => s === g[i] || !g.includes(s)), at = free.indexOf(g[i]);
+    g[i] = at + 1 < free.length ? free[at + 1] : null; // 转完一圈回到空白
+  }
+  function guessSay(S) {
+    const g = guesses(), done = [1, 2, 3].filter((i) => g[i] !== null), hit = done.filter((i) => g[i] === i); if (!done.length) return '';
+    return hit.length === 3 ? '三句全认出来了，你已经摸清他们的脾气。' : hit.length ? `认对了${hit.map((i) => S[i].name).join('、')}。` : '一句也没认对。他们有时也会看向同一处。';
   }
   let hint = 0; const hintNow = () => W.HINTS[(book.seed + book.at * 3 + hint) % W.HINTS.length];
   function wrReady() { const b = app.querySelector('[data-act=wr-write]'), ok = !!W.lineFor(book.draft); b.disabled = !ok; b.textContent = ok ? '写好了' : '先写一句'; }
@@ -560,7 +573,7 @@
     if (v.phase === 'compose') {
       const here = d && d.card === v.hand[shown];
       for (const s of $('pv-lines').querySelectorAll('.slip')) s.setAttribute('aria-pressed', String(!!here && d.line === s.dataset.line));
-      const own = $('pv-own'); if (own) own.parentNode.classList.toggle('on', !!here && d.line.startsWith('w:'));
+      const own = $('pv-own'); if (own) { own.parentNode.classList.toggle('on', !!here && d.line.startsWith('w:')); if (here && !d.line.startsWith('w:') && D.cleanLine(own.value)) $('pv-read').textContent = '现在选的是下面的句子，寄出的是那一句，不是这里写的。'; else readOwn(); }
       b.disabled = !here; b.textContent = here ? COPY.compose.pick() : '先写或选一句';
     } else if (v.canAct) {
       const mine = v.phase === 'vote' && v.options[shown].mine;
@@ -648,6 +661,7 @@
     'wr-swap'() { if (bookSend('swap')) { guard(); render(true); } else toast('图都翻完了'); },
     'wr-write'() { if (bookSend('write', { text: book.draft })) { D.sound.play('send'); held = false; guard(); render(true); } },
     'wr-open'() { if (bookSend('open')) { D.sound.play('answer'); guard(); render(true); } },
+    'wr-guess'(b) { const i = Number(b.dataset.i); if (book.phase !== 'guess') return; guessNext(i); render(); app.querySelector(`[data-act=wr-guess][data-i="${i}"]`).focus({ preventScroll: true }); },
     'wr-gem'(b) { const no = Number(b.dataset.i); if (!bookSend('gem', { no })) return; if (book.pages[book.pages.length - 1].gem === no) D.sound.play('seal'); render(); app.querySelector(`[data-act=wr-gem][data-i="${no}"]`).focus({ preventScroll: true }); },
     'wr-next'() { const p = book.pages[book.pages.length - 1]; if (!bookSend('next')) return; if (p.gem !== undefined) keep(p.card, p.lines[p.gem]); if (book.phase === 'over') D.sound.play('over'); held = false; guard(); render(true); },
     'wr-out'() { if (book.phase === 'over') bookDrop(); book = null; held = false; guard(); render(true); },
@@ -736,7 +750,7 @@
       const id = b.dataset.line, t = now();
       if (lastSlip.id === id && t - lastSlip.at < GUARD) return; // 双击不会选中又取消
       lastSlip = { id, at: t };
-      if (b.getAttribute('aria-pressed') === 'true') send('clear'); else send('draft', { card: view().hand[shown], line: id });
+      if (b.getAttribute('aria-pressed') === 'true') { send('clear'); const own = $('pv-own'); if (own && own.value) own.dispatchEvent(new Event('input', { bubbles: true })); /* 取消题库句，就回到自己写的那句 */ } else send('draft', { card: view().hand[shown], line: id });
       markLines();
     },
     clear() { send('clear'); render(); app.querySelector('.card').focus({ preventScroll: true }); },
