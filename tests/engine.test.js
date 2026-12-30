@@ -267,6 +267,27 @@ test('双人局：甲乙坐一、三席，机器不越权，误判说明不替�
   const [a, b] = g.hands[2].map((card) => choose(g, 2, { card })); for (const i of [0, 1, 3]) assert.deepEqual(viewFor(a, i), viewFor(b, i));
 });
 const { restore } = D.engine, copy = (x) => JSON.parse(JSON.stringify(x));
+test('退役句：出现过的编号都还查得到，不再发出，机器也不会拿来出题', () => {
+  const ids = D.LINES.concat(D.RETIRED).map((l) => l.id); assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(ids.map((x) => Number(x.slice(1))).sort((a, b) => a - b), Array.from({ length: 83 }, (_, i) => i + 1), '编号连续，换掉的句子要留存根');
+  for (const l of D.RETIRED) { assert.equal(D.lineOf(l.id).text, l.text); for (const c of D.CARDS) { assert(!D.engine.fits('solo', c.id, l.id) && !D.engine.fits('duo', c.id, l.id)); assert(!D.linesFor(c.id).includes(l)); } }
+});
+test('旧存档：本轮或往轮用了退役句、改过关联的句子，都能接着玩到终局', () => {
+  for (const mode of ['solo', 'duo']) for (const line of ['s47', 's50', 's07', 's26']) for (const phase of ['submit', 'vote', 'reveal', 'later']) {
+    let g = newGame(8, 'x', mode); g = D.ai.step(g, 0); while (g.phase !== (phase === 'later' ? 'reveal' : phase)) g = D.ai.step(g, pending(g)[0]);
+    const x = copy(g); x.line = line; if (x.history[0]) x.history[0].line = line;
+    let r = restore(x); assert(r, mode + line + phase); if (phase === 'later') r = restore(copy(ok(r, 'next')));
+    while (r.phase !== 'over') { if (r.phase === 'reveal') for (const h of r.history) { D.ai.others(h); D.ai.explainAll(h); [0, 1, 2, 3].forEach((i) => explain(h, i, mode)); } r = r.phase === 'reveal' ? ok(r, 'next') : D.ai.step(r, pending(r)[0]); }
+    assert.equal(r.history[0].line, line); assert(restore(copy(r)));
+  }
+  const g = { ...newGame(8, 'x'), line: null }, d = { ...copy(g), drafts: [{ card: g.hands[0][0], line: 's47' }, null, null, null] }; assert.equal(restore(d).drafts[0], null); // 还没寄出的退役句草稿丢掉
+});
+test('谁懂谁：每一次猜中和骗票都能在记录里对上，两席对调结果对称', () => {
+  for (let s = 0; s < 100; s++) { const H = playAll(s, null, 'duo').history; for (const [a, b] of [[0, 1], [0, 2], [0, 3], [1, 2]]) {
+    const r = D.engine.bond(H, a, b), q = D.engine.bond(H, b, a); assert.deepEqual([q.ab, q.ba], [r.ba, r.ab]); assert.equal(r.asked, 4);
+    let read = 0, fooled = 0; for (const h of H) { if (h.speaker === a && h.rows[b].hit) read++; if (h.speaker !== a && h.speaker !== b && h.options[h.votes[b]].author === a) fooled++; }
+    assert.equal(r.ab.read, read); assert.equal(r.ab.fooled, fooled); } }
+});
 test('自写句：单人局至少一个词和图沾边，双人局不限；格式不对或重复就拒绝，机器只读字面标签', () => {
   const W = 'w:月亮替我们等外婆回家', far = (n) => newGame(n).hands[0].find((c) => !D.engine.touches(c, D.lineOf(W)).length), seed = [...Array(99).keys()].find(far), d = newGame(seed, 'x', 'duo'), s = newGame(seed, 'x'), card = d.hands[0].find((c) => !D.engine.touches(c, D.lineOf(W)).length), near = D.CARDS.find((c) => c.tags.obj.includes('月')).id, put = (g, line) => act(g, A(g, 'draft', { card, line }));
   assert(card && put(d, W).ok); assert.equal(put(s, W).error, 'line-mismatch'); assert.equal(put(s, 'w:星期二').error, 'line-mismatch');
@@ -284,7 +305,7 @@ test('自写句：单人局至少一个词和图沾边，双人局不限；格�
     assert.deepEqual(decide(viewFor(g, 1), 5), decide(viewFor(alt, 1), 5));
     while (g.phase !== 'reveal') { g = D.ai.step(g, pending(g)[0]); assert.deepEqual(restore(copy(g)), g); }
     for (const i of [1, 3]) { const m = explain(g.history[0], i, 'duo'); if (m && text === 'w:星期二') assert.equal(m.why, 'blank'); }
-    assert.equal(restore({ ...copy(g), mode: 'solo' }), null);
+    if (text !== W) assert.equal(restore({ ...copy(g), mode: 'solo' }), null);
     g = { ...ok(g, 'next'), speaker: 0 }; assert.equal(act(g, A(g, 'draft', { card: g.hands[0][0], line: text })).error, 'line-used');
   }
 });

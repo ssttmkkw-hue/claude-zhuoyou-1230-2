@@ -4,12 +4,12 @@
   const D = window.Dream, X = D.engine;
   const $ = (id) => document.getElementById(id);
   const app = $('app'), preview = $('preview'), confirmBox = $('confirm'), menuBox = $('menu');
-  const GUARD = 350, NEAR = 30; // 换屏后 350 毫秒内，落在上一下附近（30 像素内）的点击算双击，不作数；点别处照常响应
+  const GUARD = 350, NEAR = 30; // 换屏后，离上一下不到 350 毫秒、又落在附近（30 像素内）的点击算双击，不作数；点别处照常响应
 
   // me：此刻看着屏幕的席位。双人局里没人接手时为 null，只能画交接页或公开页。
-  let game = null, paused = null, away = false, me = 0, shown = 0, guardUntil = 0, lastSlip = { id: '', at: 0 }, lastTap = { x: -99, y: -99 };
+  let game = null, paused = null, away = false, me = 0, shown = 0, changedAt = -1, lastSlip = { id: '', at: 0 }, lastTap = { x: -99, y: -99, at: -999 };
   const now = () => performance.now();
-  const guard = () => { guardUntil = now() + GUARD; };
+  const guard = () => { changedAt = now(); }; // 只记换屏时刻。间隔按手指点下的时间算，弹层的 close 事件晚到也不会误吞下一次点击
   const seats = () => X.seatsOf(game && game.mode, game && game.names);
   const isHuman = (i) => seats()[i].kind === 'human';
   const view = () => X.viewFor(game, me === null ? 0 : me);
@@ -251,12 +251,22 @@
       return `<path class="s${s}${animate ? ' go' : ''}" style="animation-delay:${0.25 + s * 0.35}s" pathLength="1" d="${d}"/>`;
     }).join('');
   }
+  // 终局小结：出题人与猜题人之间懂了几回。双人局只看两位真人，单人局逐一看三台机器
+  function bonds(v) {
+    const duo = game.mode === 'duo', n = (i) => seats()[i].name, a = 0;
+    const row = (b) => { const r = X.bond(v.history, a, b); return { b, r, li: `<li><b class="s${b}">${n(a)}和${n(b)}</b> ${n(b)}猜中${n(a)} ${r.ab.read} 次，${n(a)}猜中${n(b)} ${r.ba.read} 次。${duo && r.ab.fooled + r.ba.fooled ? `${n(b)}被${n(a)}的图骗走 ${r.ab.fooled} 票，${n(a)}被${n(b)}的图骗走 ${r.ba.fooled} 票。` : ''}</li>` }; };
+    const rows = (duo ? [2] : [1, 2, 3]).map(row), top = Math.max(...rows.map((x) => x.r.read)), best = rows.filter((x) => x.r.read === top), all = rows[0].r.asked;
+    const say = duo ? [`${all} 次机会，一次也没对上。翻翻下面的回看，问问对方当时在想什么。`, `${all} 次机会，对上了 ${top} 次。还有不少话没说开。`, `${all} 次机会，对上了 ${top} 次。一半靠懂，一半靠猜。`, `${all} 次机会，对上了 ${top} 次。你们常常看到同一处。`, `${all} 次机会，次次都对上了。`][top]
+      : top ? `和你最合拍的是${best.map((x) => n(x.b)).join('、')}，${all} 次机会对上了 ${top} 次。` : '这一局，你和谁都没对上。';
+    return `<h2>谁懂谁</h2><p class="bond">${say}</p><ul class="why">${rows.map((x) => x.li).join('')}</ul>`;
+  }
   function renderOver(v) {
     const top = Math.max(...v.scores), wins = seats().map((_, i) => i).filter((i) => v.scores[i] === top);
     const rank = v.scores.map((n, i) => ({ n, i, place: 1 + v.scores.filter((x) => x > n).length })).sort((a, b) => b.n - a.n || a.i - b.i);
     const title = wins.length > 1 ? `${wins.map((i) => seats()[i].name).join('、')}并列第一` : `${seats()[wins[0]].name}赢了这一局`;
     app.innerHTML = `<section class="screen over"><div class="ask"><h1>${title}</h1></div>
       <ol class="rank">${rank.map((r) => `<li class="s${r.i}${r.n === top ? ' top' : ''}"><span>第 ${r.place} 名</span><b>${seatName(r.i)}</b><strong>${r.n} 分</strong></li>`).join('')}</ol>
+      ${bonds(v)}
       ${v.history.some((h) => h.gem !== undefined) ? `<h2>最妙的联想</h2><ul class="gem-list">${v.history.filter((h) => h.gem !== undefined).map((h) => `<li>${stamp(h.options[h.gem].card)}<span><small>第 ${h.round} 轮，${seats()[h.options[h.gem].author].name}的图</small><b>「${text(h.line)}」</b></span></li>`).join('')}</ul>` : ''}
       <h2>本局回看</h2>
       ${v.history.map((h) => { const a = h.options.find((o) => o.author === h.speaker); return `<details><summary>${stamp(a.card)}<span><small>第 ${h.round} 轮，${seats()[h.speaker].name}出题，${h.hits} 人猜中</small><b>「${text(h.line)}」</b></span></summary>
@@ -386,8 +396,9 @@
     const b = e.target.closest('[data-act]');
     if (!b || b.disabled) return;
     if (e.detail) { // 键盘触发的点击 detail 为 0，不受双击限制
-      if (now() < guardUntil && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < NEAR) return;
-      lastTap = { x: e.clientX, y: e.clientY };
+      const near = Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < NEAR, at = e.timeStamp;
+      if (near && changedAt >= lastTap.at && (at - lastTap.at < GUARD || at < changedAt)) return; // 后一种是换屏前点下、换屏后才轮到处理的
+      lastTap = { x: e.clientX, y: e.clientY, at };
     }
     acts[b.dataset.act](b);
   });

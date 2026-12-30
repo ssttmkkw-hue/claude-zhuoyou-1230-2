@@ -89,6 +89,16 @@
     return !!l && (l.cards ? l.cards.includes(card) : mode === 'duo' || touches(card, l).length > 0);
   }
 
+  /* 两席之间的默契：各自出题时被对方猜中几次，交的诱饵又骗到对方几次。asked 是双方合计的机会数。 */
+  function bond(history, a, b) {
+    const one = (from, to) => {
+      const said = history.filter((h) => h.speaker === from), other = history.filter((h) => h.speaker !== from && h.speaker !== to), votedFor = (h) => h.options[h.votes[to]].author;
+      return { asked: said.length, read: said.filter((h) => votedFor(h) === from).length, fooled: other.filter((h) => votedFor(h) === from).length };
+    };
+    const ab = one(a, b), ba = one(b, a);
+    return { ab, ba, asked: ab.asked + ba.asked, read: ab.read + ba.read };
+  }
+
   // 每个动作携带局号与动作序号：旧回调、连点和跨局点击一律拒绝，且不改动局面
   function act(st, a) {
     const no = (error) => ({ ok: false, state: st, error });
@@ -178,7 +188,9 @@
     }));
   }
 
-  /* 从存档恢复：重算能重算的一切，任何一处对不上就返回 null，不带着坏局面继续。 */
+  /* 从存档恢复：重算能重算的一切，任何一处对不上就返回 null，不带着坏局面继续。
+     唯独图句关联从宽：题库改版会换句、换标签，旧局里已经寄出的句子只要还查得到就认，不让玩家丢局。 */
+  const known = (mode, id) => { const l = D.lineOf(id); return !!l && (!!l.cards || mode === 'duo' || ['obj', 'act', 'mood'].some((k) => l.tags[k].length > 0)); };
   function restore(x) {
     try {
       const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
@@ -194,12 +206,12 @@
       const played = x.history.slice(0, x.round - 1).flatMap((h) => h.options.map((o) => o.card));
       need(sameSet([...x.hands.flat(), ...x.deck, ...x.subs.filter((c) => c !== null), ...played], ids));
       four.forEach((i) => need(x.hands[i].length + (x.subs[i] === null ? 0 : 1) === HAND));
-      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : fits(x.mode, x.subs[x.speaker], x.line));
+      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : x.subs[x.speaker] !== null && known(x.mode, x.line));
       need(drawn ? sameSet(x.order, four) && x.subs.every((c) => c !== null) : x.order === null && x.votes.every((v) => v === null));
       x.votes.forEach((v, i) => need(v === null ? !settled || i === x.speaker : four.includes(v) && i !== x.speaker && x.order[v] !== i));
       let total = [0, 0, 0, 0];
       const history = x.history.map((h, k) => {
-        need(h.round === k + 1 && h.speaker === k % 4 && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]) && fits(x.mode, h.options.find((o) => o.author === h.speaker).card, h.line));
+        need(h.round === k + 1 && h.speaker === k % 4 && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]) && known(x.mode, h.line));
         h.votes.forEach((v, i) => need(i === h.speaker ? v === null : four.includes(v) && h.options[v].author !== i));
         const res = score(h.speaker, h.votes.map((v) => (v === null ? null : h.options[v].author)));
         total = total.map((n, i) => n + res.rows[i].total);
@@ -219,5 +231,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
+  D.engine = { bond, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
 })(typeof window !== 'undefined' ? window : globalThis);

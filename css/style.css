@@ -158,6 +158,8 @@ input::placeholder { color: #5f6b75; }
 
 /* 揭晓 */
 .reveal, .over { position: relative; }
+/* 底部按钮栏是固定的，聚焦或滚动到某项时给它让出位置 */
+.reveal .card, .reveal .thumb, .over summary { scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); }
 .reveal .seats { margin-bottom: 26px; }
 .reveal .hand { margin: 0 auto; max-width: 100%; row-gap: 22px; column-gap: 18px; }
 .reveal .no { top: 22px; }

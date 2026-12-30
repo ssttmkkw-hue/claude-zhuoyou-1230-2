@@ -207,10 +207,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         assert.match(await js(`document.querySelectorAll('.card')[${pick - 1}].getAttribute('aria-label')`), /得票：你/);
       }
       await tap('.gems [data-i="1"]'); await tap('.gems [data-i="0"]'); assert.equal(await count('.gems [aria-pressed=true]'), 1);
-      await twice('[data-act=next]'); assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 1);
+      await twice('[data-act=next]'); assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 1); assert.match(await js(`document.querySelector('.bond').textContent`), /最合拍|都没对上/); assert.equal(await count('.bond + ul li'), 3);
       { const a = await page(); await reload(); assert.equal(await page(), a, '总分页可刷新回看'); }
       assert.deepEqual((await js(`[...document.querySelectorAll('.rank strong')].map(e=>parseInt(e.textContent))`)), totals.slice().sort((a, b) => b - a));
-      await tap('summary'); await audit('over');
+      await tap('summary'); assert.equal(await count('details[open]'), 1, '回看被底部按钮栏挡住'); await audit('over');
       { // 剪贴簿：盖章的跨局留下，坏条目略过，撕下要点两次
         await tap('[data-act=menu]'); await tap('[data-act=home]'); await audit('home-album'); await tap('[data-act=album]'); assert.equal(await count('#mn-body .gem-list li'), 1); await tap('[data-act=menu-close]');
         await js(`(()=>{const k='dream-mailbox-album',l=JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(l.concat([null,{card:'zz',line:'s02'},{card:'c01',line:'s16',day:'<b>'},{card:'c02',line:'w:<b>&的月亮',day:'2026-12-01'}],Array(9).fill({card:'c05',line:'s08'}))))})()`);
@@ -261,7 +261,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         }
         await twice('[data-act=next]');
       }
-      if (last === 8) { assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 2); await audit('duo-over'); await tap('[data-act=again]'); await cover('甲', '出题'); await take(); assert.equal(await labels(), hands.a); }
+      if (last === 8) { assert.equal(await count('details'), 8); assert.equal(await count('.gem-list li'), 2); await audit('duo-over'); assert.match(await js(`document.querySelector('.bond').textContent`), /^4 次机会/); assert.equal(await count('.bond + ul li'), 1); await tap('[data-act=again]'); await cover('甲', '出题'); await take(); assert.equal(await labels(), hands.a); }
 
       if (w === 320) { // 存储不可用：提示，但仍能玩
         const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window,'localStorage',{get(){throw new Error('off')}})` });
@@ -303,6 +303,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       while (g.phase !== 'reveal') g = D.ai.step(g, E.pending(g)[0]); await put(g); await audit('reveal');
       const bad = await js(`[...document.querySelectorAll('.seats b,.seats span,.card .tag')].filter(e=>e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().right>e.parentNode.getBoundingClientRect().right+1).map(e=>e.textContent)`); assert.deepEqual(bad, []);
       await size(390, 844); console.log('✓ 四字称呼与 20 字长句');
+    }
+    { // 卡顿时弹层的 close 事件会晚到。离上一下已超过 350 毫秒的点击，即使落在同一位置也不能吞掉；真正的双击仍要挡住
+      tag = 'lag'; for (const quick of [false, true]) {
+        await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-act=demo]'); const p = await at('#mn-bar .btn');
+        await js(`(()=>{const b=document.querySelector('[data-mode=solo]');b.style.cssText='position:fixed;width:80px;left:${p.x - 40}px;top:${p.y - 22}px';const click=(t)=>{const e=new MouseEvent('click',{bubbles:true,detail:1,clientX:${p.x},clientY:${p.y}});Object.defineProperty(e,'timeStamp',{value:t});return e},t=performance.now();
+          document.querySelector('#mn-bar .btn').dispatchEvent(click(t));return new Promise(r=>document.getElementById('menu').addEventListener('close',()=>{b.dispatchEvent(click(${quick ? 't+60' : 'Math.max(t+400,performance.now()+1)'}));r()},{once:true}))})()`);
+        await sleep(300); assert.equal(await count('.card'), quick ? 0 : 4, quick ? '双击未挡住' : '正常点击被吞');
+      } console.log('✓ 卡顿时的连续点击');
+    }
+    { // 中文输入法：选字途中的拼音不算草稿，上屏后才算；删空后草稿撤掉
+      tag = 'ime'; await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-mode=solo]'); await tap('.card'); await tap('#pv-own');
+      const draft = () => js(`(JSON.parse(localStorage.getItem('${KEY}')).drafts[0]||{}).line||''`), off = () => js(`document.getElementById('pv-send').disabled`);
+      const word = await js(`(()=>{const id=JSON.parse(localStorage.getItem('${KEY}')).hands[0][0];return Dream.cardById[id].tags.obj.find(x=>Dream.lineOf('w:'+x).tags.obj.includes(x))})()`);
+      for (const t of ['l', 'lao', 'lao di fang']) { await cdp('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length }); await sleep(50); assert.equal(await draft(), '', '拼音不应写进草稿'); assert.equal(await off(), true); }
+      await cdp('Input.insertText', { text: word }); await sleep(100); assert.equal(await js(`document.getElementById('pv-own').value`), word); assert.equal(await draft(), 'w:' + word); assert.equal(await off(), false);
+      await cdp('Input.imeSetComposition', { text: 'hui', selectionStart: 3, selectionEnd: 3 }); await sleep(50); assert.equal(await draft(), 'w:' + word); await cdp('Input.insertText', { text: '回家' }); await sleep(100); assert.equal(await draft(), 'w:' + word + '回家');
+      await js(`document.getElementById('pv-own').select()`); await key('Backspace', 8); assert.equal(await draft(), ''); assert.equal(await off(), true); console.log('✓ 输入法选字');
     }
     { // 两个标签页：一边走了一步，另一边停手；接回来后是最新进度
       tag = 'tabs'; await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(600); await tap('[data-mode=solo]'); await tap('.card');
