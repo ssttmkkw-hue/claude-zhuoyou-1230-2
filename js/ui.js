@@ -6,20 +6,25 @@
   const app = $('app'), preview = $('preview'), confirmBox = $('confirm'), menuBox = $('menu');
   const GUARD = 350, NEAR = 30; // 换屏后，离上一下不到 350 毫秒、又落在附近（30 像素内）的点击算双击，不作数；点别处照常响应
 
-  // me：此刻看着屏幕的席位。双人局里没人接手时为 null，只能画交接页或公开页。
+  // me：此刻看着屏幕的席位。多人局里没人接手时为 null，只能画交接页或公开页。
   let game = null, paused = null, away = false, me = 0, shown = 0, changedAt = -1, lastSlip = { id: '', at: 0 }, lastTap = { x: -99, y: -99, at: -999 };
   const now = () => performance.now();
   const guard = () => { changedAt = now(); }; // 只记换屏时刻。间隔按手指点下的时间算，弹层的 close 事件晚到也不会误吞下一次点击
   const seats = () => X.seatsOf(game && game.mode, game && game.names);
   const isHuman = (i) => seats()[i].kind === 'human';
   const view = () => X.viewFor(game, me === null ? 0 : me);
-  // 轮到哪位真人。手里正拿着手机的人优先，少传一次。
-  function turn() { const w = X.pending(game).filter(isHuman); return !w.length ? null : w.includes(me) ? me : w[0]; }
-  const covered = () => game.mode === 'duo' && me === null && turn() !== null;
+  const turn = () => X.nextHuman(game, me); // 轮到哪位真人
+  // party：几个人共用一部手机，要传机；crowd：其中三人、四人的局
+  const party = () => !!game && game.mode !== 'solo', crowd = () => !!game && X.PEOPLE[game.mode] > 2;
+  const humans = () => seats().map((_, i) => i).filter(isHuman), bots = () => seats().some((s) => s.kind === 'ai');
+  const covered = () => party() && me === null && turn() !== null;
 
   /* 存档：每个有效动作后写一次。写不进去就提示，照常在内存里玩。 */
   const KEY = 'dream-mailbox-1', NAMES = 'dream-mailbox-names';
-  const names = () => { try { return X.cleanNames(JSON.parse(localStorage.getItem(NAMES))); } catch (e) { return X.cleanNames(); } };
+  const names = (n) => { try { return X.cleanNames(JSON.parse(localStorage.getItem(NAMES)), n); } catch (e) { return X.cleanNames(null, n); } };
+  const PARTY = 'dream-mailbox-party', PARTY_NAME = { duo: '双人', trio: '三人', quad: '四人' };
+  let people = 'duo'; // 多人同机上次选的是几个人
+  try { const x = localStorage.getItem(PARTY); if (Object.keys(PARTY_NAME).includes(x)) people = x; } catch (e) { /* 用默认 */ }
   const ROUNDS = 'dream-mailbox-rounds';
   let rounds = D.ROUNDS; // 首页选的局长，下次打开还记得
   try { const n = Number(localStorage.getItem(ROUNDS)); if (D.ROUND_CHOICES.includes(n)) rounds = n; } catch (e) { /* 用默认 */ }
@@ -88,7 +93,7 @@
   }
   function start(seed, mode, names, n, pair, lv) {
     game = X.newGame(seed, 'g' + randomSeed().toString(36), mode, names, n, pair, lv); paused = null;
-    me = mode === 'duo' ? null : 0;
+    me = party() ? null : 0;
     if (!canSave) toast('浏览器不让保存，本局无法续玩');
     advance();
   }
@@ -97,7 +102,9 @@
   function advance(openVotes, fresh) { // fresh：刚投完票，揭晓要分步演
     runAI(openVotes); save(); guard(); clearTimeout(actTimer);
     act = fresh && game.phase === 'reveal' && !still.matches ? 0 : null; if (act === 0) shownAt = -999;
-    if (game.mode === 'duo' && turn() !== me) cover(); else { render(true); if (act === 0) { wait(0); D.sound.play('votes', game.votes.map((x, i) => (x === null ? -1 : Number(lag(i)))).filter((x) => x >= 0)); } else if (fresh && game.phase === 'reveal') chime(); }
+    if (party() && turn() !== me) unload();
+    render(true);
+    if (act === 0) { wait(0); D.sound.play('votes', game.votes.map((x, i) => (x === null ? -1 : Number(lag(i)))).filter((x) => x >= 0)); } else if (fresh && game.phase === 'reveal') chime();
   }
   // 先卸掉所有私密内容，再画交接页或公开页
   function unload() {
@@ -148,12 +155,12 @@
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
   const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i)}` : '')).filter(Boolean).join('，');
-  const levelNote = () => `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}`;
+  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '它们别的也会顾到，还知道机器出题不会说得太白：机器出的题，贴得过分的图它们反而不投。' : ''}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
   function whyWrong(m) {
     const n = `${m.no + 1} 号`, kind = m.kind && D.ai.NAME[m.kind];
-    if (m.why === 'guess') return m.shared.length ? `${n}和这句话都有${list(m.shared)}。` : `${n}和这句话没有共同点。`;
+    if (m.why === 'guess') return m.shared.length ? `${n}和这句话都有${list(m.shared)}。` : crowd() ? '' : `${n}和这句话没有共同点。`;
     if (m.why === 'wary') return '答案太贴题了。老手觉得机器出题不会说得这么白，起了疑心，没敢投。';
     if (m.why === 'blank') return m.only ? `只看${D.ai.NAME[m.only]}，哪张都对不上，随手投的。` : '哪张都对不上这句话，随手投的。';
     if (m.why === 'tie') return `${m.only ? `只看${D.ai.NAME[m.only]}，` : ''}${n}和答案一样贴题，随手选了一张。`;
@@ -163,14 +170,15 @@
     return m.shared.join() === m.other.join() ? `${n}和答案都对上了${list(m.shared)}，但 ${n}的其他${kind}更少，显得更贴题。`
       : `${n}对上了${list(m.shared)}，答案对上了${list(m.other)}，但 ${n}的其他${kind}更少，显得更贴题。`;
   }
-  const misses = (h) => seats().map((_, i) => D.ai.explain(h, i, game.mode, game.level)).filter(Boolean);
+  const misses = (h) => seats().map((_, i) => D.ai.explain(h, i, game.mode, game.level)).filter((m) => m && whyWrong(m));
   function whyAll(h) {
-    const m = D.ai.explainAll(h); if (!m) return '';
+    const m = D.ai.explainAll(h); if (!m || !m.answer.length) return ''; // 自写句可能一个词都没认出来
     return `答案对上了${list(m.answer)}，最像的诱饵 ${m.no + 1} 号${m.decoy.length ? `${m.decoy.length < m.answer.length ? '只' : '也'}对上${list(m.decoy)}` : '一个也没对上'}。`;
   }
   function rarity(h) {
     const a = h.options.find((o) => o.author === h.speaker);
-    const l = D.lineOf(h.line), known = [...l.tags.obj, ...l.tags.act, ...l.tags.mood], p = D.ai.percentile(a.card, h.line);
+    const l = D.lineOf(h.line); if (!bots() && !l.cards) return ''; // 没有机器时，不拿标签评真人写的句子
+    const known = [...l.tags.obj, ...l.tags.act, ...l.tags.mood], p = D.ai.percentile(a.card, h.line);
     const read = l.cards ? '' : known.length ? `机器从这句话里认出了${list(known)}。` : '机器没认出这句话里的词，全凭乱猜。';
     if (!known.length) return read;
     return read + (p >= 0.95 ? '这句话说得直白，熟悉这张图的人一眼就能对上。' : p >= 0.75 ? '这句话和图对得上，也给别的图留了余地。' : p >= 0.5 ? '这句话绕了个弯，要多想一步。' : '这句话藏得很深，要懂出题人才猜得到。');
@@ -190,13 +198,13 @@
       <div>${RULES}
       <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>
       <div class="length three" role="group" aria-label="机器水平">${X.LEVELS.map((x) => `<button data-act="level" data-n="${x}" aria-pressed="${x === level}"><b>${LEVEL_NAME[x]}</b>机器</button>`).join('')}</div>${canSave ? '' : '<p class="note"><b class="warn">浏览器不让保存，本局无法续玩。</b></p>'}
-      ${on ? `<div class="bar first"><button class="btn main" data-act="resume">继续${on.team ? '双人合作' : on.mode === 'duo' ? '双人' : '单人'}局第 ${on.round} 轮</button></div>` : ''}
-      <div class="bar"><button class="btn ${on ? 'ghost' : 'main'}" data-act="start" data-mode="solo">单人开局</button><button class="btn ghost" data-act="start" data-mode="duo">双人同机</button><button class="btn ghost menu" data-act="demo">示范</button></div></div></section>`;
+      ${on ? `<div class="bar first"><button class="btn main" data-act="resume">继续${on.team ? '双人合作' : PARTY_NAME[on.mode] || '单人'}局第 ${on.round} 轮</button></div>` : ''}
+      <div class="bar"><button class="btn ${on ? 'ghost' : 'main'}" data-act="start" data-mode="solo">单人开局</button><button class="btn ghost" data-act="start" data-mode="${people}">多人同机</button><button class="btn ghost menu" data-act="demo">示范</button></div></div></section>`;
   }
-  // 交接页：不含句子以外的任何本轮信息，接手的人点了才渲染手牌
+  // 交接页：除了已经公开的那句话，不含任何本轮信息，接手的人点了才渲染手牌
   function renderCover() {
-    const i = turn(), s = seats()[i], job = { compose: '出题', submit: '交图', vote: '投票' }[game.phase], other = seats().find((x, k) => x.kind === 'human' && k !== i).name;
-    app.innerHTML = `<section class="screen cover"><div class="ask"><h1>请把手机交给${s.name}</h1><p class="note">第 ${game.round} 轮，共 ${game.rounds} 轮。轮到${s.name}${job}，${other}先别看屏幕。${game.team ? `你们和机器 ${tally(game.scores)}。` : ''}</p></div>
+    const i = turn(), s = seats()[i], job = { compose: '出题', submit: '交图', vote: '投票' }[game.phase], other = crowd() ? '其他人' : seats().find((x, k) => x.kind === 'human' && k !== i).name;
+    app.innerHTML = `<section class="screen cover"><div class="ask"><h1>请把手机交给${s.name}</h1><p class="note">第 ${game.round} 轮，共 ${game.rounds} 轮。轮到${s.name}${job}，${other}先别看屏幕。${game.team ? `你们和机器 ${tally(game.scores)}。` : ''}</p>${crowd() && game.line ? `<p class="q">「${phrase(game.line)}」</p>` : ''}</div>
       <div class="env s${i}" aria-hidden="true"><svg viewBox="0 0 300 200"><rect width="300" height="200" rx="6" fill="#fbf3df"/><path d="M0 194L112 96M300 194L188 96" stroke="#d9c79a" stroke-width="3"/><path d="M2 4L150 120L298 4Z" fill="#efe2c2" stroke="#d9c79a" stroke-width="3" stroke-linejoin="round"/><circle cx="150" cy="112" r="32" fill="#c8402f"/><circle cx="150" cy="112" r="25" fill="none" stroke="#e0705c" stroke-width="2"/></svg><b class="n${Array.from(s.name).length}">${s.name}</b></div>
       <div class="bar">${MENU}<button class="btn main" data-act="take">我是${s.name}，开始${job}</button></div></section>`;
   }
@@ -213,22 +221,22 @@
       const w = v.waiting.includes(i);
       return v.phase === 'submit' ? (w ? '未交' : '已交') : w ? '未投' : '已投';
     };
-    return `<ul class="seats" aria-label="座位与总分">${seats().map((s, i) => `<li class="s${i}${i === v.speaker ? ' on' : ''}${game.mode === 'duo' && v.canAct && i === v.seat ? ' me' : ''}"><b><i aria-hidden="true">${s.mark}</i> ${s.name}</b><span>${v.scores[i] - (v.phase === 'reveal' && act !== null ? v.history[v.round - 1].rows[i].total : 0)} 分 ${state(i)}</span></li>`).join('')}</ul>`;
+    return `<ul class="seats" aria-label="座位与总分">${seats().map((s, i) => `<li class="s${i}${i === v.speaker ? ' on' : ''}${party() && v.canAct && i === v.seat ? ' me' : ''}"><b><i aria-hidden="true">${s.mark}</i> ${s.name}</b><span>${v.scores[i] - (v.phase === 'reveal' && act !== null ? v.history[v.round - 1].rows[i].total : 0)} 分 ${state(i)}</span></li>`).join('')}</ul>`;
   }
 
   /* 出题、交图、投票共用一屏：上方提示，中间图卡，底部二次确认 */
   function renderPick(v) {
     const cards = pool(v), on = chosen(v), voting = v.phase === 'vote', who = seats()[v.speaker].name;
     const round = `第 ${v.round} 轮，共 ${v.rounds} 轮${game.team ? `，你们和机器 ${tally(v.scores)}` : ''}`;
-    const duo = game.mode === 'duo', self = seats()[v.seat].name; // 双人局直接点名，免得忘了手机在谁手里
+    const duo = party(), self = seats()[v.seat].name; // 多人局直接点名，免得忘了手机在谁手里
     const head = v.phase === 'compose'
-      ? `<h1>${game.mode === 'duo' ? `${who}来出题` : '轮到你出题'}，挑一张图</h1><p class="note">${round}。点开挑句子，翻看不耗牌。</p>`
+      ? `<h1>${duo ? `${who}来出题` : '轮到你出题'}，挑一张图</h1><p class="note">${round}。点开挑句子，翻看不耗牌。</p>`
       : `<h1 class="q">「${phrase(v.publicLine)}」</h1><p class="tip">${!voting ? duo ? `${self}，交一张最像这句话的图` : `${who}出的题。交一张最像这句话的图` : v.canAct ? `${duo ? `${self}，` : ''}哪张是${who}的图？` : '四张图已混洗，你出题，本轮不投票'}</p><p class="note">${round}</p>`;
     const label = (id, i) => `${voting ? `${i + 1} 号` : `第 ${i + 1} 张`}：${D.cardById[id].alt}${voting && v.options[i].mine ? '，你交的图' : ''}${i === on ? '，已拟选' : ''}`;
     const tag = (i) => (i === on ? '<span class="tag">✓ 拟选</span>' : voting && v.options[i].mine ? '<span class="tag own">你的图</span>' : '');
     const c = COPY[v.phase];
     const chosenText = on < 0 ? '' : v.phase === 'compose' ? `「${text(v.draft.line)}」` : voting ? `投给 ${on + 1} 号` : `交第 ${on + 1} 张`;
-    const idle = voting ? '点开大图细看，再决定投给谁。' : `${tastes()}。`;
+    const idle = voting ? '点开大图细看，再决定投给谁。' : bots() ? `${tastes()}。` : v.phase === 'compose' ? '别太直白，也别让人全都猜不到。' : '挑一张能骗到人的。';
     const long = v.publicLine && Array.from(D.lineOf(v.publicLine).text).length > 12; // 可能折成两行，图卡让出一行
     app.innerHTML = `<section class="screen${long ? ' long' : ''}">${seatsHtml(v)}
       <div class="ask">${head}</div>
@@ -268,11 +276,11 @@
       ${seatsHtml(v)}
       <div class="hand wide">${h.options.map(card).join('')}</div>
       ${h.rows.map((r, i) => (r.lure > 1 ? `<p class="fooled"><b class="s${i}">${seatName(i)}</b>的一张图骗走 ${r.lure} 票<strong>+${r.lure}</strong></p>` : '')).join('')}
-      ${teamHtml(h)}${game.mode === 'duo' ? talk(h) + '<h2>本轮得分</h2>' : ''}${scoreTable(h)}<p class="note">${RULE[h.outcome]}另外，每骗到一票加 1 分。</p>
+      ${teamHtml(h)}${party() ? talk(h) + '<h2>本轮得分</h2>' : ''}${scoreTable(h)}<p class="note">${RULE[h.outcome]}另外，每骗到一票加 1 分。</p>
       ${misses(h).length ? `<h2>为什么投错</h2><ul class="why">${misses(h).map((m) => `<li><b class="s${m.seat}">${seatName(m.seat)}</b> ${whyWrong(m)}</li>`).join('')}</ul>` : ''}
       ${whyAll(h) ? `<h2>为什么全猜中</h2><p class="why-all">${whyAll(h)}</p>` : ''}
       <p class="note">${rarity(h)}</p>
-      <h2>同一张图，还能读成</h2><p class="others">${D.ai.others(h).map((l) => `「${phrase(l)}」`).join('<br>')}</p>${game.mode === 'duo' ? '' : talk(h)}
+      <h2>同一张图，还能读成</h2><p class="others">${D.ai.others(h).map((l) => `「${phrase(l)}」`).join('<br>')}</p>${party() ? '' : talk(h)}
       <div class="bar stick">${MENU}<button class="btn main" data-act="next">${last ? '看总分' : '下一轮'}</button></div>
       <svg class="wires" aria-hidden="true"></svg></section>`;
     drawWires(moved);
@@ -291,13 +299,22 @@
     drawWires(!open);
   }
   const lag = (s) => (0.25 + s * 0.35).toFixed(2);
-  // 揭晓后盖“最妙”章；双人局另有聊天引子
+  // 三人、四人局的聊天引子：先问猜中的，再问猜错的
+  function askCrowd(h) {
+    const name = (i) => seats()[i].name, all = (l) => l.map(name).join('、'), who = humans().filter((i) => i !== h.speaker), no = (i) => `${h.votes[i] + 1} 号`;
+    if (!isHuman(h.speaker)) return who.every((i) => h.votes[i] === h.votes[who[0]]) ? `三位都投了 ${no(who[0])}。你们看到的是同一个地方吗？` : `${who.map((i) => `${name(i)}投 ${no(i)}`).join('，')}。各自说说看到了什么。`;
+    const right = who.filter((i) => h.options[h.votes[i]].author === h.speaker), wrong = who.filter((i) => !right.includes(i));
+    if (!wrong.length) return `${all(right)}，是哪一处让你们认出来的？${name(h.speaker)}，下次打算怎么绕一点？`;
+    if (!right.length) return `${name(h.speaker)}，配这句话时你想到了什么？${all(wrong)}，说说你们投的那张哪里像。`;
+    return `${all(right)}，你${right.length > 1 ? '们' : ''}是怎么认出来的？${name(wrong[0])}，${no(wrong[0])}哪里像${name(h.speaker)}会选的？`;
+  }
+  // 揭晓后盖“最妙”章；多人局另有聊天引子
   function talk(h) {
     const gems = (note) => `<p class="note">${note}</p>
       <div class="gems" role="group" aria-label="最妙的一张">${h.options.map((o, i) => `<button class="thumb" data-act="gem" data-i="${i}" aria-pressed="${h.gem === i}" aria-label="${i + 1} 号最妙">${stamp(o.card, false)}<span class="no">${i + 1}</span>${h.gem === i ? '<span class="seal">妙</span>' : ''}</button>`).join('')}</div>`;
-    if (game.mode !== 'duo') return `<h2>哪张最妙</h2>${gems('答案也好，诱饵也好，喜欢哪张就盖个章，收进首页的剪贴簿。不计分。')}`;
+    if (!party()) return `<h2>哪张最妙</h2>${gems('答案也好，诱饵也好，喜欢哪张就盖个章，收进首页的剪贴簿。不计分。')}`;
     const [a, b] = [0, 2], name = (i) => seats()[i].name, right = (i) => h.options[h.votes[i]].author === h.speaker;
-    const ask = h.speaker === a || h.speaker === b
+    const ask = crowd() ? askCrowd(h) : h.speaker === a || h.speaker === b
       ? ((o) => `${name(h.speaker)}，配这句话时你想到了什么？${name(o)}，${right(o) ? '你是怎么认出来的？' : `${h.votes[o] + 1} 号哪里像${name(h.speaker)}会选的？`}`)(h.speaker === a ? b : a)
       : h.votes[a] === h.votes[b] ? `两位都投了 ${h.votes[a] + 1} 号。你们看到的是同一个地方吗？` : `${name(a)}投 ${h.votes[a] + 1} 号，${name(b)}投 ${h.votes[b] + 1} 号。各自说说看到了什么。`;
     return `<h2>聊两句</h2><p class="ask-each">${ask}</p>${gems('商量一下，给联想最妙的一张盖个章，收进首页的剪贴簿。不计分。')}`;
@@ -316,9 +333,18 @@
       return `<path class="s${s}${animate ? ' go' : ''}${hit === null || c.closest('.picked') ? '' : ' miss'}" style="animation-delay:${lag(s)}s" pathLength="1" d="${d}"/>`;
     }).join('');
   }
+  // 三人、四人局的终局小结：两两之间谁最懂谁，另发两个小奖
+  function bondsCrowd(v) {
+    const n = (i) => seats()[i].name, H = humans(), all = (l) => l.map(n).join('、');
+    const rows = H.flatMap((a, k) => H.slice(k + 1).map((b) => ({ a, b, r: X.bond(v.history, a, b) }))).sort((x, y) => y.r.read - x.r.read), top = rows[0].r.read, best = rows.filter((x) => x.r.read === top), { guess, lure } = X.honours(v.history);
+    const say = !top ? '这一局谁也没猜中谁。翻翻下面的回看，问问当时在想什么。' : best.length === rows.length ? `每两位都对上了 ${top} 次，不分上下。` : `最懂彼此的是${best.map((x) => `${n(x.a)}和${n(x.b)}`).join('，还有')}，${rows[0].r.asked} 次机会对上了 ${top} 次。`;
+    return `<h2>谁懂谁</h2><p class="bond">${say}</p><ul class="why pairs">${rows.map(({ a, b, r }) => `<li><b>${n(a)}和${n(b)}</b><span>对上 ${r.read} 次</span></li>`).join('')}</ul>
+      <h2>本局小奖</h2><ul class="why honours"><li><b>猜得最准</b> ${guess.n ? `${all(guess.who)}，${guess.who.length > 1 ? '各' : ''}猜中 ${guess.n} 次。` : '这次空着，没有人猜中过。'}</li><li><b>最会骗人</b> ${lure.n ? `${all(lure.who)}，${lure.who.length > 1 ? '各' : ''}骗到 ${lure.n} 票。` : '这次空着，没有人骗到票。'}</li></ul>`;
+  }
   // 终局小结：出题人与猜题人之间懂了几回。双人局只看两位真人，单人局逐一看三台机器
   function bonds(v) {
-    const duo = game.mode === 'duo', n = (i) => seats()[i].name, a = 0;
+    if (crowd()) return bondsCrowd(v);
+    const duo = party(), n = (i) => seats()[i].name, a = 0;
     const row = (b) => { const r = X.bond(v.history, a, b); return { b, r, li: `<li><b class="s${b}">${n(a)}和${n(b)}</b> ${n(b)}猜中${n(a)} ${r.ab.read} 次，${n(a)}猜中${n(b)} ${r.ba.read} 次。${duo && r.ab.fooled + r.ba.fooled ? `${n(b)}被${n(a)}的图骗走 ${r.ab.fooled} 票，${n(a)}被${n(b)}的图骗走 ${r.ba.fooled} 票。` : ''}</li>` }; };
     const rows = (duo ? [2] : [1, 2, 3]).map(row), top = Math.max(...rows.map((x) => x.r.read)), best = rows.filter((x) => x.r.read === top), all = rows[0].r.asked;
     const say = duo ? [`${all} 次机会，一次也没对上。翻翻下面的回看，问问对方当时在想什么。`, `${all} 次机会，对上了 ${top} 次。还有不少话没说开。`, `${all} 次机会，对上了 ${top} 次。一半靠懂，一半靠猜。`, `${all} 次机会，对上了 ${top} 次。你们常常看到同一处。`, `${all} 次机会，次次都对上了。`][Math.ceil(4 * top / all)]
@@ -352,7 +378,7 @@
     preview.classList.toggle('plain', !compose);
     $('pv-title').textContent = numbered ? `${shown + 1} 号，共 ${cards.length} 张` : `第 ${shown + 1} 张，共 ${cards.length} 张`;
     $('pv-art').innerHTML = stamp(id);
-    $('pv-lines').innerHTML = compose ? `<label class="own"><span>自己写一句${X.kindOf(game) === 'duo' ? '，只有你们懂的也行' : ''}</span><input id="pv-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字" aria-describedby="pv-read"><small id="pv-read" role="status"></small></label>` + D.linesFor(id).map((l) => `<button class="slip" data-act="line" data-line="${l.id}"${used.includes(l.id) ? ' disabled' : ''}><i aria-hidden="true">✓</i><span>${l.text}</span><small>${used.includes(l.id) ? '本局用过' : D.styleOf(l.id)}</small></button>`).join('') : `<p class="pv-q">「${phrase(v.publicLine)}」</p>`;
+    $('pv-lines').innerHTML = compose ? `<label class="own"><span>自己写一句${X.free(X.kindOf(game)) ? '，只有你们懂的也行' : ''}</span><input id="pv-own" type="text" maxlength="${D.OWN_MAX}" enterkeyhint="done" autocomplete="off" placeholder="最多 ${D.OWN_MAX} 字" aria-describedby="pv-read"><small id="pv-read" role="status"></small></label>` + D.linesFor(id).map((l) => `<button class="slip" data-act="line" data-line="${l.id}"${used.includes(l.id) ? ' disabled' : ''}><i aria-hidden="true">✓</i><span>${l.text}</span><small>${used.includes(l.id) ? '本局用过' : D.styleOf(l.id)}</small></button>`).join('') : `<p class="pv-q">「${phrase(v.publicLine)}」</p>`;
     if (compose) { $('pv-lines').setAttribute('role', 'group'); $('pv-lines').setAttribute('aria-label', '自己写一句，或从六句里选'); } else { $('pv-lines').removeAttribute('role'); $('pv-lines').removeAttribute('aria-label'); }
     $('pv-lines').scrollTop = 0;
     // 交图、投票、回看时，大图下方放四张小图对照，点哪张看哪张
@@ -366,7 +392,8 @@
   // 自写句下方的提示：机器认得哪些词，哪些和这张图沾边。只有出题人看得到
   function readOwn() {
     const box = $('pv-own'); if (!box) return;
-    const duo = X.kindOf(game) === 'duo', t = D.cleanLine(box.value), l = t && D.lineOf('w:' + t), known = l ? [...l.tags.obj, ...l.tags.act, ...l.tags.mood] : [], near = l ? X.touches(view().hand[shown], l) : [];
+    if (!bots()) { $('pv-read').textContent = '写什么都行。别太直白，也别让人全都猜不到。'; return; }
+    const duo = X.free(X.kindOf(game)), t = D.cleanLine(box.value), l = t && D.lineOf('w:' + t), known = l ? [...l.tags.obj, ...l.tags.act, ...l.tags.mood] : [], near = l ? X.touches(view().hand[shown], l) : [];
     $('pv-read').textContent = !t ? (duo ? '机器只认得常见的词，认不出就乱猜。' : '至少写一个机器认得、和图沾边的词，如“灯”“回家”。')
       : near.length ? `机器认得${list(known)}，其中${list(near)}和图沾边。${near.length > 2 ? '沾得多，机器容易猜中。' : ''}`
         : known.length ? `机器认得${list(known)}，和这张图不沾边。${duo ? '' : '再加个词。'}` : `机器一个词也没认出来。${duo ? '它会乱猜。' : '再加个词。'}`;
@@ -387,21 +414,35 @@
 
   function sheet(title, body, bar) { $('mn-title').textContent = title; $('mn-body').innerHTML = body; $('mn-bar').innerHTML = bar; menuBox.showModal(); $('mn-bar').querySelector('[data-act=menu-close],[data-act=album]').focus(); guard(); }
   const teamNote = () => (team ? TEAM_RULE : '四个人各算各的分，最高的赢。');
+  // 多人开局的表单：几个人、怎么称呼、怎么算赢
+  function setup(list) {
+    const n = X.PEOPLE[people], who = list || names(n), choice = (act, items, on) => items.map(([t, k]) => `<button data-act="${act}" data-n="${k}" aria-pressed="${k === on}"><b>${t}</b></button>`).join('');
+    return `<div class="length three" role="group" aria-label="几个人玩">${choice('people', [['两人', 'duo'], ['三人', 'trio'], ['四人', 'quad']], people)}</div>
+      <div class="names">${who.map((x, i) => `<label><span>第${'一二三四'[i]}位${i ? '' : '，先出题'}</span><input id="name-${i}" type="text" maxlength="4" autocomplete="off" value="${x}"></label>`).join('')}</div>
+      ${n === 2 ? `<p>最多四个字。阿灯和石头由机器来当。</p><div class="length" role="group" aria-label="怎么算赢">${choice('team', [['各算各的', 0], ['两人一队', 1]], Number(team))}</div><p id="team-note">${teamNote()}</p>`
+        : `<p>按围坐的顺序填，手机多半只用递给邻座。${n === 3 ? '阿灯由机器来当。' : '四位都是真人，没有机器。'}</p><p>一轮大约传 ${n === 3 ? 5 : 6} 次手机。${rounds === 8 ? '第一次玩，建议先回首页选 4 轮。' : ''}</p>`}`;
+  }
+  const typed = (n) => Array.from({ length: n }, (_, i) => ($('name-' + i) ? $('name-' + i).value : ''));
   let posterUrl = '', posterFile = null;
   const acts = {
     start(b) {
-      const mode = b.dataset.mode;
-      const old = paused && paused.phase !== 'over', duo = mode === 'duo';
-      if (!menuBox.open && (old || duo)) {
-        const n = duo ? names() : [];
-        sheet(old ? `要放弃第 ${paused.round} 轮吗？` : '两位怎么称呼？', `${old ? '<p>开了新局，原来那局就不能再续。</p>' : ''}${duo ? `<div class="names">${n.map((x, i) => `<label><span>${i ? '第二位' : '第一位，先出题'}</span><input id="name-${i}" type="text" maxlength="4" autocomplete="off" value="${x}"></label>`).join('')}</div><p>最多四个字。阿灯和石头由机器来当。</p><div class="length" role="group" aria-label="怎么算赢">${[['各算各的', 0], ['两人一队', 1]].map(([t, k]) => `<button data-act="team" data-n="${k}" aria-pressed="${team === !!k}"><b>${t}</b></button>`).join('')}</div><p id="team-note">${teamNote()}</p>` : ''}`,
+      const mode = b.dataset.mode === 'solo' ? 'solo' : people; // 表单里可能改过人数
+      const old = paused && paused.phase !== 'over', many = mode !== 'solo', n = X.PEOPLE[mode];
+      if (!menuBox.open && (old || many)) {
+        sheet(old ? `要放弃第 ${paused.round} 轮吗？` : '几位一起玩？', `${old ? '<p>开了新局，原来那局就不能再续。</p>' : ''}${many ? `<div id="setup">${setup()}</div>` : ''}`,
           `<button class="btn main" data-act="start" data-mode="${mode}">${old ? '开新局' : '开局'}</button><button class="btn ghost" data-act="menu-close">再想想</button>`);
         return;
       }
-      const who = duo ? X.cleanNames([$('name-0').value, $('name-1').value]) : undefined;
-      if (duo) try { localStorage.setItem(NAMES, JSON.stringify(who)); } catch (e) { /* 记不住就下次再填 */ }
+      const who = many ? X.cleanNames(typed(n), n) : undefined;
+      if (many) try { localStorage.setItem(NAMES, JSON.stringify(who.concat(names(4).slice(n)))); } catch (e) { /* 记不住就下次再填 */ }
       if (menuBox.open) menuBox.close();
-      const q = new URLSearchParams(location.search).get('seed'); start(/^\d{1,10}$/.test(q || '') ? Number(q) : randomSeed(), mode, who, rounds, duo && team, level);
+      const q = new URLSearchParams(location.search).get('seed'); start(/^\d{1,10}$/.test(q || '') ? Number(q) : randomSeed(), mode, who, rounds, mode === 'duo' && team, level);
+    },
+    people(b) { // 换人数时留住已经填好的称呼
+      const had = typed(X.PEOPLE[people]), n = X.PEOPLE[b.dataset.n]; people = b.dataset.n;
+      try { localStorage.setItem(PARTY, people); } catch (e) { /* 记不住就下次再选 */ }
+      $('setup').innerHTML = setup(X.cleanNames(had.concat(names(4).slice(had.length)).slice(0, n), n));
+      $('setup').querySelector(`[data-n=${people}]`).focus(); const go = app.querySelector('[data-act=start]:not([data-mode=solo])'); if (go) go.dataset.mode = people;
     },
     team(b) {
       team = b.dataset.n === '1';
@@ -420,11 +461,11 @@
       try { localStorage.setItem(LEVEL, level); } catch (e) { /* 记不住就下次再选 */ }
       for (const x of app.querySelectorAll('[data-act=level]')) x.setAttribute('aria-pressed', String(x === b));
     },
-    resume() { game = paused; paused = null; me = game.mode === 'duo' ? null : 0; advance(); },
+    resume() { game = paused; paused = null; me = party() ? null : 0; advance(); },
     reclaim() {
       away = false; game = load();
       if (!game) { me = 0; guard(); render(true); return; }
-      me = game.mode === 'duo' ? null : 0; advance();
+      me = party() ? null : 0; advance();
     },
     demo() { sheet('示范一轮', demo(), '<button class="btn main" data-act="menu-close">知道了</button>'); },
     album() {
@@ -494,7 +535,7 @@
     },
     'open-votes'() { advance(true, true); },
     skip() { guard(); play(null); },
-    next() { if (now() - shownAt < 600) return; /* 本想点“直接看得分”，按钮刚好换了 */ const h = view().history[game.round - 1]; if (send('next')) { clip(h); me = game.mode === 'duo' ? null : 0; if (game.phase === 'over') D.sound.play('over'); advance(); } },
+    next() { if (now() - shownAt < 600) return; /* 本想点“直接看得分”，按钮刚好换了 */ const h = view().history[game.round - 1]; if (send('next')) { clip(h); me = party() ? null : 0; if (game.phase === 'over') D.sound.play('over'); advance(); } },
     again() { start(game.seed, game.mode, game.names, game.rounds, game.team, game.level); },
     new() { start(randomSeed(), game.mode, game.names, game.rounds, game.team, game.level); }
   };
@@ -542,8 +583,8 @@
   confirmBox.addEventListener('close', guard);
   menuBox.addEventListener('close', guard);
 
-  // 双人局切到后台就遮屏，回来要重新接手
-  const hide = () => { if (game && game.mode === 'duo' && me !== null) cover(); };
+  // 多人局切到后台就遮屏，回来要重新接手
+  const hide = () => { if (party() && me !== null) cover(); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
   addEventListener('pagehide', hide);
 
@@ -560,5 +601,5 @@
   if (navigator.serviceWorker) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 
   game = load();
-  if (game) { me = game.mode === 'duo' ? null : 0; advance(); } else render();
+  if (game) { me = party() ? null : 0; advance(); } else render();
 })();

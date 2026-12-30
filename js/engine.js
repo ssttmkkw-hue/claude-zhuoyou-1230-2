@@ -22,22 +22,28 @@
     return { list: a, rng };
   }
 
-  // 单人局一人对三机器；双人局由第二位真人替下小潮，两人隔席而坐，轮流间隔出题
+  // 单人局一人对三机器；双人局由第二位真人替下小潮，两人隔席而坐，轮流间隔出题；三人局只留阿灯，四人局没有机器
   const seat = (name, kind, mark) => ({ name, kind, mark });
   const TABLES = {
     solo: [seat('你', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('小潮', 'ai', '◆'), seat('石头', 'ai', '■')],
-    duo: [seat('甲', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('乙', 'human', '◆'), seat('石头', 'ai', '■')]
+    duo: [seat('甲', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('乙', 'human', '◆'), seat('石头', 'ai', '■')],
+    trio: [seat('甲', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('乙', 'human', '◆'), seat('丙', 'human', '■')],
+    quad: [seat('甲', 'human', '●'), seat('乙', 'human', '▲'), seat('丙', 'human', '◆'), seat('丁', 'human', '■')]
   };
+  const isMode = (m) => Object.prototype.hasOwnProperty.call(TABLES, m), PEOPLE = { solo: 1, duo: 2, trio: 3, quad: 4 };
   const SEATS = TABLES.solo;
-  // 双人局可以改称呼。引号、尖括号一律去掉，界面可直接拼进页面
+  // 多人局可以改称呼。引号、尖括号一律去掉，界面可直接拼进页面
   const cleanName = (s) => Array.from(String(s === undefined || s === null ? '' : s).replace(/[<>&"'`\s\u0000-\u001f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '')).slice(0, 4).join('');
-  function cleanNames(list) {
-    const [a, b] = [0, 1].map((i) => cleanName(list && list[i])), bad = (x) => !x || x === '阿灯' || x === '石头';
-    return a === b ? ['甲', '乙'] : [bad(a) ? (b === '甲' ? '乙' : '甲') : a, bad(b) ? (a === '乙' ? '甲' : '乙') : b];
+  // 空着、和机器同名、或几个人重名的，都换回甲乙丙丁里还没人用的一个
+  function cleanNames(list, n) {
+    const own = Array.from({ length: n || 2 }, (_, i) => cleanName(list && list[i])), spare = ['甲', '乙', '丙', '丁'];
+    const out = own.map((x, i) => (!x || x === '阿灯' || x === '石头' || own.some((y, k) => k !== i && y === x) ? null : x));
+    out.forEach((x, i) => { if (x === null) out[i] = [spare[i], ...spare].find((y) => !out.includes(y)); });
+    return out;
   }
   function seatsOf(mode, names) {
-    const t = TABLES[mode] || SEATS;
-    return mode === 'duo' && names ? t.map((s, i) => (i % 2 ? s : Object.assign({}, s, { name: names[i / 2] }))) : t;
+    const t = isMode(mode) ? TABLES[mode] : SEATS; let k = 0;
+    return t !== SEATS && names ? t.map((s) => (s.kind === 'ai' ? s : Object.assign({}, s, { name: names[k++] }))) : t;
   }
 
   const HAND = 4, EMPTY = () => [null, null, null, null];
@@ -51,9 +57,9 @@
 
   function newGame(seed, gameId, mode, names, rounds, team, level) {
     seed = seed >>> 0;
-    const r = shuffle(D.CARDS.map((c) => c.id), seed);
-    return Object.assign(mode === 'duo' ? { names: cleanNames(names) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), {
-      gameId: gameId || 'g' + seed.toString(36), seed, mode: mode === 'duo' ? 'duo' : 'solo', rng: r.rng,
+    const r = shuffle(D.CARDS.map((c) => c.id), seed); if (!isMode(mode)) mode = 'solo';
+    return Object.assign(mode !== 'solo' ? { names: cleanNames(names, PEOPLE[mode]) } : {}, mode === 'duo' && team ? { team: true } : {}, extra(level), {
+      gameId: gameId || 'g' + seed.toString(36), seed, mode, rng: r.rng,
       round: 1, rounds: D.ROUND_CHOICES.includes(rounds) ? rounds : D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
       drafts: EMPTY(), line: null, subs: EMPTY(), // subs[席位] = 图号
@@ -88,12 +94,20 @@
     return { outcome, hits, rows };
   }
 
-  /* 这句话能不能配这张图。题库句看关联；自写句在双人对战局随便写，单人局和合作局（team）至少一个词要和图沾边，
+  /* 该把手机给哪位真人。正拿着的人优先，少传一次。交图从出题人的下一位顺着坐次传，投票再倒着传回来，
+     这样多半只递给邻座，最后拿到手机的常是下一轮的出题人。 */
+  function nextHuman(st, holder) {
+    const t = seatsOf(st.mode), far = (i) => (i - st.speaker + 4) % 4, w = pending(st).filter((i) => t[i].kind === 'human').sort((a, b) => far(a) - far(b));
+    return !w.length ? null : w.includes(holder) ? holder : st.phase === 'vote' ? w[w.length - 1] : w[0];
+  }
+
+  /* 这句话能不能配这张图。题库句看关联；自写句在真人各算各分的多人局随便写，单人局和合作局（team）至少一个词要和图沾边，
      否则机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
   const touches = (card, line) => ['obj', 'act', 'mood'].flatMap((k) => line.tags[k].filter((x) => D.cardById[card].tags[k].includes(x)));
+  const free = (kind) => kind !== 'solo' && kind !== 'team';
   function fits(mode, card, id) {
     const l = D.lineOf(id);
-    return !!l && (l.cards ? l.cards.includes(card) : mode === 'duo' || touches(card, l).length > 0);
+    return !!l && (l.cards ? l.cards.includes(card) : free(mode) || touches(card, l).length > 0);
   }
 
   /* 两席之间的默契：各自出题时被对方猜中几次，交的诱饵又骗到对方几次。asked 是双方合计的机会数。 */
@@ -104,6 +118,12 @@
     };
     const ab = one(a, b), ba = one(b, a);
     return { ab, ba, asked: ab.asked + ba.asked, read: ab.read + ba.read };
+  }
+
+  /* 多人局的小奖：谁猜中得最多，谁的诱饵骗到的票最多。并列都算，一次也没有就空着。 */
+  function honours(history) {
+    const top = (f) => { const n = SEATS.map((_, i) => history.reduce((s, h) => s + f(h, i), 0)), m = Math.max(0, ...n); return { n: m, who: m ? SEATS.map((_, i) => i).filter((i) => n[i] === m) : [] }; };
+    return { guess: top((h, i) => (h.rows[i].hit ? 1 : 0)), lure: top((h, i) => h.rows[i].lure) };
   }
 
   // 每个动作携带局号与动作序号：旧回调、连点和跨局点击一律拒绝，且不改动局面
@@ -197,14 +217,14 @@
 
   /* 从存档恢复：重算能重算的一切，任何一处对不上就返回 null，不带着坏局面继续。
      唯独图句关联从宽：题库改版会换句、换标签，旧局里已经寄出的句子只要还查得到就认，不让玩家丢局。 */
-  const known = (mode, id) => { const l = D.lineOf(id); return !!l && (!!l.cards || mode === 'duo' || ['obj', 'act', 'mood'].some((k) => l.tags[k].length > 0)); };
+  const known = (mode, id) => { const l = D.lineOf(id); return !!l && (!!l.cards || free(mode) || ['obj', 'act', 'mood'].some((k) => l.tags[k].length > 0)); };
   function restore(x) {
     try {
       const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
       const need = (c) => { if (!c) throw new Error('存档无效'); };
       const size = x.deck.length + 16 + 4 * (x.round - 1); need(D.DECKS.includes(size)); // 开局时图库有多少张，就按那时的图核对
       const ids = D.CARDS.slice(0, size).map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
-      need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
+      need(typeof x.gameId === 'string' && isMode(x.mode) && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
       need(x.team === undefined || (x.team === true && x.mode === 'duo')); const kind = kindOf(x);
       need(x.level === undefined || x.level === 'easy' || x.level === 'hard');
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
@@ -229,7 +249,7 @@
       });
       if (settled) need(JSON.stringify(history[x.round - 1].votes) === JSON.stringify(x.votes));
       need(total.every((n, i) => n === x.scores[i]));
-      const st = JSON.parse(JSON.stringify(Object.assign({}, x, { history, drafts: EMPTY() }, x.mode === 'duo' ? { names: cleanNames(x.names) } : {})));
+      const st = JSON.parse(JSON.stringify(Object.assign({}, x, { history, drafts: EMPTY() }, x.mode !== 'solo' ? { names: cleanNames(x.names, PEOPLE[x.mode]) } : {})));
       // 草稿重新走一遍裁判，不合法就丢掉
       x.drafts.forEach((d, i) => {
         if (!d) return;
@@ -240,5 +260,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { bond, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
+  D.engine = { bond, honours, free, isMode, PEOPLE, nextHuman, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits };
 })(typeof window !== 'undefined' ? window : globalThis);

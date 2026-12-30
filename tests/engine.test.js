@@ -366,6 +366,35 @@ test('合作局：计分与对战局完全相同，两队合计对得上，每�
   const x = copy(run(true)[4]); for (const bad of [false, 1, 'a', null]) assert.equal(restore({ ...copy(x), team: bad }), null); assert.equal(restore({ ...copy(newGame(1)), team: true }), null);
   let r = choose(newGame(12, 'x', 'duo'), 0, { card, line: 'w:星期二' }); assert(restore(copy(r))); assert.equal(restore({ ...copy(r), team: true }), null);
 });
+test('三人局、四人局：真人席不由机器代打，每步可存取，自写句不限，称呼不重', () => {
+  const E = D.engine, kinds = (m) => E.seatsOf(m).map((s) => s.kind).join();
+  assert.equal(kinds('trio'), 'human,ai,human,human'); assert.equal(kinds('quad'), 'human,human,human,human');
+  assert.deepEqual(E.cleanNames(['同', '同', '丙', ''], 4), ['甲', '乙', '丙', '丁']); assert.deepEqual(E.cleanNames(['乙', '', '甲', '阿灯'], 4), ['乙', '丙', '甲', '丁']);
+  for (const mode of ['trio', 'quad']) {
+    const n = E.PEOPLE[mode], names = ['小明', '阿芳', '老王', '外婆'].slice(0, n), g0 = newGame(3, 'x', mode, names);
+    assert.deepEqual(E.seatsOf(mode, g0.names).filter((s) => s.kind === 'human').map((s) => s.name), names); assert.deepEqual(restore(copy(g0)), g0);
+    assert(act(g0, A(g0, 'draft', { card: g0.hands[0][0], line: 'w:星期二' })).ok);
+    assert.equal(newGame(3, 'x', mode, names, 4, true).team, undefined); assert.equal(restore({ ...copy(g0), team: true }), null);
+    for (let s = 0; s < 40; s++) for (const rounds of [4, 8]) { const end = playAll(s, (g) => assert.deepEqual(restore(copy(g)), g), mode, rounds); assert.equal(end.history.length, rounds);
+      const { guess, lure } = E.honours(end.history), hits = [0, 1, 2, 3].map((i) => end.history.filter((h) => h.rows[i].hit).length); assert.equal(guess.n, Math.max(...hits)); for (const i of guess.who) assert.equal(hits[i], guess.n);
+      assert.equal(lure.n, Math.max(...[0, 1, 2, 3].map((i) => end.history.reduce((t, h) => t + h.rows[i].lure, 0)))); }
+  }
+  assert.deepEqual(E.honours([]), { guess: { n: 0, who: [] }, lure: { n: 0, who: [] } }); assert.equal(newGame(1, 'x', 'constructor').mode, 'solo'); assert.equal(restore({ ...copy(newGame(1)), mode: 'constructor' }), null);
+});
+test('传机顺序：交图顺着坐次，投票倒着传回，正拿着的人优先；四人局每轮六次且都递给邻座', () => {
+  const E = D.engine;
+  for (const [mode, per] of [['duo', [2, 3, 2, 3]], ['trio', [4, 5, 4, 4]], ['quad', [6, 6, 6, 6]]]) {
+    let g = newGame(9, 'x', mode, undefined, 4); const passes = [0, 0, 0, 0]; let me = null, last = null;
+    while (g.phase !== 'over') {
+      if (g.phase === 'reveal') { if (mode === 'quad') assert.equal(me, (g.speaker + 1) % 4, '最后拿着手机的就是下一轮出题人'); last = me; me = null; g = ok(g, 'next'); continue; }
+      const ai = pending(g).find((i) => E.seatsOf(mode)[i].kind === 'ai'); if (ai !== undefined) { g = D.ai.step(g, ai); continue; }
+      const to = E.nextHuman(g, me); assert(pending(g).includes(to));
+      if (to !== me) { passes[g.round - 1]++; const from = me === null ? last : me; if (mode === 'quad' && from !== null) assert([0, 1, 3].includes((to - from + 4) % 4), '隔座递手机'); }
+      me = to; g = D.ai.step(g, to);
+    }
+    assert.deepEqual(passes, per, mode);
+  }
+});
 test('机器水平：三档各按自己的办法交图、投票；存档只认三档，旧存档算普通；看不到的信息不影响动作', () => {
   const E = D.engine, run = (seed, level, mode, watch) => { let g = newGame(seed, 'x', mode, undefined, 8, false, level); while (g.phase !== 'over') { if (watch) watch(g); g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); } return g; };
   assert.deepEqual(newGame(5, 'x', 'solo', undefined, 8, false, 'mid'), newGame(5, 'x')); for (const x of [undefined, 'zz', 1]) assert(!('level' in newGame(5, 'x', 'solo', undefined, 8, false, x)));

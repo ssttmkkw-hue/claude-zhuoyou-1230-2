@@ -284,12 +284,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           await cover(x, '出题'); await take(); await tap('.card'); await tap('.slip:not(:disabled)'); await tap('#pv-send'); await twice('#confirm [data-act=lock]');
           await cover(y, '交图'); await take(); await play('.card'); await voteOther();
         } else {
-          await cover('甲', '交图'); await take(); await play('.card');
-          await cover('乙', '交图'); await take(); await play('.card');
+          const [x, y] = sp === 1 ? ['乙', '甲'] : ['甲', '乙']; // 从出题人的下一位传起，投票倒着传，最后停在下一轮出题人手里
+          await cover(x, '交图'); await take(); await play('.card');
+          await cover(y, '交图'); await take(); await play('.card');
           if (r === 2) { await reload(); await cover('甲', '投票'); await take(); await voteOther(); await cover('乙', '投票'); await take(); await voteOther(); }
-          else { await voteOther(); await cover('甲', '投票'); await take(); await voteOther(); }
+          else { await voteOther(); await cover(x, '投票'); await take(); await voteOther(); }
         }
-        await settle(); await checkReveal(sp); if (r < 3) {
+        if (r === 1) { await sleep(3900); assert.equal(await has('[data-act=skip]'), false, '双人局的揭晓也要自己走完'); await sleep(300); } else await settle();
+        await checkReveal(sp); if (r < 3) {
           if (r === 1) assert.match(await page(), /机器从这句话里认出了「月、楼、等、归、怀念」/); assert.equal(await count('.gems .thumb'), 4);
           await tap('.gems [data-i="1"]'); await tap('.gems [data-i="2"]'); assert.equal(await count('.gems [aria-pressed=true]'), 1); await audit('duo-reveal-' + r);
           if (shots) { await js(`document.querySelector('.gems').scrollIntoView({block:'center'})`); fs.writeFileSync(path.join(shots, tag + '-talk.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
@@ -375,6 +377,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const two = await js(`[...document.querySelectorAll('.sides strong')].map(e=>parseInt(e.textContent))`), h1 = await js(`document.querySelector('h1').textContent`); assert.match(h1, two[0] > two[1] ? /^小明同学和外婆家的赢了机器$/ : two[0] < two[1] ? /机器赢了/ : /打平/); assert.equal(await count('.rank li'), 6); await audit('over');
       await tap('[data-act=again]'); assert.equal(await js(`JSON.parse(localStorage.getItem('${KEY}')).team`), true); await tap('[data-act=menu]'); assert.match(await js(`document.getElementById('mn-body').textContent`), /两人的分加在一起/); await audit('menu'); await tap('[data-act=home]'); assert.match(await page(), /继续双人合作局第 1 轮/);
       await tap('[data-mode=duo]'); assert.equal(await js(`document.querySelector('[data-act=team][aria-pressed=true]').dataset.n`), '1', '记住上次的赢法'); await tap('[data-act=menu-close]'); await size(390, 844); console.log('✓ 双人合作局');
+    }
+    // 三人、四人局：最窄屏走完四轮，每次交接都遮屏且只露出公开的那句话；传机顺序、聊天引子、终局小奖、重玩都核对
+    for (const [mode, four, turns] of [['trio', ['小明同学', '阿芳', '外婆'], [['0', '2', '3', '2'], ['2', '3', '0', '3', '2'], ['2', '3', '0', '3'], ['3', '0', '2', '0']]], ['quad', ['小明同学', '外婆家的', '阿芳', '老王'], [['0', '1', '2', '3', '2', '1'], ['1', '2', '3', '0', '3', '2'], ['2', '3', '0', '1', '0', '3'], ['3', '0', '1', '2', '1', '0']]]]) {
+      tag = mode; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await tap('[data-n="4"]'); await tap('[data-mode=duo]');
+      await js(`document.getElementById('name-0').value='小明同学'`); await tap(`[data-act=people][data-n=${mode}]`); assert.equal(await js(`document.getElementById('name-0').value`), '小明同学', '换人数不应清掉称呼'); assert.equal(await count('.names input'), four.length); assert.equal(await has('[data-act=team]'), false);
+      await js(`${JSON.stringify(four)}.forEach((x,i)=>{document.getElementById('name-'+i).value=x})`); await audit('names'); await tap('#mn-bar [data-act=start]');
+      const seat = mode === 'trio' ? [four[0], '阿灯', four[1], four[2]] : four, saved = () => js(`JSON.parse(localStorage.getItem('${KEY}'))`), seen = {};
+      for (let r = 1; r <= 4; r++) {
+        for (let k = 0; k < turns[r - 1].length; k++) {
+          const who = Number(turns[r - 1][k]), g = await saved(); assert.equal(await js(`document.querySelector('h1').textContent`), '请把手机交给' + seat[who], `第 ${r} 轮第 ${k + 1} 次`);
+          assert.equal(await count('.card,.stamp,dialog[open]'), 0); assert.equal(await count('.cover .q'), g.line ? 1 : 0); if (r < 3) await audit(`cover-${r}-${k}`);
+          if (r === 2 && k === 1) { await cdp('Page.reload'); await sleep(600); assert.equal(await js(`document.querySelector('h1').textContent`), '请把手机交给' + seat[who], '刷新后仍交给同一位'); }
+          await tap('[data-act=take]'); assert((await js(`document.querySelector('.seats .me').textContent`)).includes(seat[who]));
+          const show = await js(`[...document.querySelectorAll('.card')].map(c=>c.getAttribute('aria-label').split('：')[1]).join('|')`); if (g.phase !== 'vote') { for (const o in seen) if (Number(o) !== who) assert(!show.split('|').some((x) => seen[o].split('|').includes(x)), '看到了别人的手牌'); seen[who] = show; }
+          if (r < 3) await audit(`turn-${r}-${k}`);
+          if (g.phase === 'compose') { await tap('.card'); assert.match(await js(`document.getElementById('pv-read').textContent`), mode === 'quad' ? /写什么都行/ : /机器只认得/); if (r === 1) { await tap('#pv-own'); await cdp('Input.insertText', { text: '星期二的味道' }); await sleep(80); } else await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); continue; }
+          if (g.phase === 'submit') { await tap('.card'); await tap('#pv-send'); }
+          if ((await saved()).phase === 'vote' && !(await has('[data-act=take]'))) { const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await tap(`.card[data-i="${(o + 1 + k % 3) % 4}"]`); await tap('#pv-send'); } // 手里正拿着手机的人接着投
+        }
+        await settle(); await audit('reveal-' + r); const t = await page(); assert.doesNotMatch(t, /undefined|NaN|「」/); if (mode === 'quad') assert.doesNotMatch(t, /机器|阿灯|石头/);
+        assert.equal(await count('.gems .thumb'), 4); assert((await js(`document.querySelector('.ask-each').textContent`)).length > 8); const h = (await saved()).history; assert.equal(h.length, r); await tap('[data-act=next]');
+      }
+      const end = await page(), hist = (await saved()).history; assert.doesNotMatch(end, /undefined|NaN|「」/); assert.equal(await count('.bond + ul li'), mode === 'trio' ? 3 : 6); await audit('over');
+      const lure = [0, 1, 2, 3].map((i) => hist.reduce((n, h) => n + h.rows[i].lure, 0)), m = Math.max(...lure); if (m) assert((await js(`document.querySelector('.honours li:last-child').textContent`)).includes(`${seat.filter((_, i) => lure[i] === m).join('、')}，${lure.filter((x) => x === m).length > 1 ? '各' : ''}骗到 ${m} 票`));
+      if (shots) { await js(`document.querySelector('.bond').scrollIntoView({block:'start'})`); fs.writeFileSync(path.join(shots, tag + '-bond.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
+      await tap('[data-act=again]'); assert.deepEqual([(await saved()).mode, (await saved()).names], [mode, four]); await tap('[data-act=menu]'); await audit('menu'); await tap('[data-act=home]'); assert.match(await page(), mode === 'trio' ? /继续三人局第 1 轮/ : /继续四人局第 1 轮/);
+      await tap(`[data-mode=${mode}]`); assert.deepEqual(await js(`[...document.querySelectorAll('.names input')].map(e=>e.value)`), four, '记住人数和称呼'); await audit('names-again'); await tap('[data-act=people][data-n=duo]'); await tap('#mn-bar [data-act=start]'); assert.equal((await saved()).mode, 'duo', '在表单里改人数后按改过的开局');
+      await js('localStorage.clear()'); await size(390, 844); console.log('✓ ' + (mode === 'trio' ? '三人局' : '四人局'));
     }
     { // 音效：点按后才建立音频，各环节真的有声波输出；关掉后不再发声并记住；没有音频接口也照常玩
       tag = 'sound'; const probe = `(()=>{const A=window.AudioContext;window.made=0;window.starts=[];window.AudioContext=class extends A{constructor(){super();window.made++;window.ctx=this}};for(const T of [OscillatorNode,AudioBufferSourceNode]){const f=T.prototype.start;T.prototype.start=function(t){window.starts.push(t-window.ctx.currentTime);return f.call(this,t)}}})()`;
