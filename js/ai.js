@@ -4,8 +4,8 @@
   'use strict';
   const D = root.Dream, X = D.engine;
   const KINDS = ['obj', 'act', 'mood'], NAME = { obj: '物件', act: '动作', mood: '气氛' };
-  const EVEN = [4, 3, 3], TARGET = 0.75;
-  // 按席位：权重依次对应物件、动作、气氛。真人席没有偏好。
+  const EVEN = [4, 3, 3], BAND = [0.75, 0.9];
+  // 按席位：权重依次对应物件、动作、气氛。真人席不用偏好（双人局的第三席也是真人）。
   const TASTE = [null, [5, 3, 2], [2, 5, 3], [2, 2, 6]];
   const UNIT = 840; // 1 到 8 的公倍数：每组并集不超过 8 个标签时贴合度恒为整数，同分判断不受浮点误差影响
 
@@ -31,10 +31,10 @@
   const best = (list, f, rnd) => { const n = list.map(f), m = Math.max(...n); return oneOf(list.filter((_, i) => n[i] === m), rnd); };
 
   function decide(v, rnd) {
-    if (v.phase === 'compose') { // 避开本局用过的句子，取分位最接近 75% 的一组
+    if (v.phase === 'compose') { // 避开本局用过的句子，在超过样本 75% 到 90% 的图句对里按种子选一组；一组都没有就取最接近的
       const used = v.history.map((h) => h.line), pairs = [];
       for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id)) pairs.push({ card, line: l.id });
-      return best(pairs, (p) => -Math.abs(percentile(p.card, p.line) - TARGET), rnd);
+      return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd);
     }
     const w = TASTE[v.seat];
     if (v.phase === 'submit') return { card: best(v.hand, (c) => fit(c, v.publicLine, w), rnd) };
@@ -44,10 +44,10 @@
 
   /* 误判说明：只用揭晓后的公开记录，按该席投票时的同一套权重重算。猜中或未投票时返回 null。
      why：more 对上的标签更多；purer 标签不更多但无关内容更少；tie 同分；blank 全都对不上；guess 真人，只列共同点 */
-  function explain(h, seat) {
+  function explain(h, seat, mode) {
     const no = h.votes[seat];
     if (no === null || h.options[no].author === h.speaker) return null;
-    const card = h.options[no].card, answer = h.options.find((o) => o.author === h.speaker).card, w = TASTE[seat];
+    const card = h.options[no].card, answer = h.options.find((o) => o.author === h.speaker).card, w = X.seatsOf(mode)[seat].kind === 'ai' && TASTE[seat];
     if (!w) return { seat, no, why: 'guess', shared: KINDS.flatMap((k) => both(card, h.line, k)) };
     const a = parts(card, h.line, w), b = parts(answer, h.line, w), gap = a.map((x, i) => x - b[i]);
     if (gap.reduce((x, y) => x + y, 0) === 0) return { seat, no, why: a.some(Boolean) ? 'tie' : 'blank' };

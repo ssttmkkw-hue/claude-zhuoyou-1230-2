@@ -42,6 +42,19 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .home ol { padding-left: 1.4em; font-size: 15px; }
 .home li + li { margin-top: 2px; }
 
+.bar.first { padding-bottom: 0; }
+.warn { color: var(--gold); font-weight: 600; }
+.menu { flex: none; width: 68px; }
+
+/* 交接页 */
+.env { position: relative; width: min(100%, 340px, 60vh); margin: auto; transform: rotate(-3deg); }
+.env b { position: absolute; left: 0; right: 0; top: 56%; transform: translateY(-50%); text-align: center; color: #fff; font: 700 26px/1 var(--serif); }
+.cover .ask h1 { font-size: 28px; }
+
+#mn-body { margin-top: 10px; font-size: 15px; } #mn-body ol { padding-left: 1.4em; } #mn-body p { margin-top: 8px; color: var(--mute); }
+#toast { position: fixed; z-index: 9; left: 50%; bottom: calc(80px + var(--sb)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 10px 14px; border-radius: 6px; background: var(--paper); color: var(--ink); font-size: 15px; pointer-events: none; }
+#toast:empty { display: none; }
+
 /* 出题页 */
 .seats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; list-style: none; padding: 0; font-size: 13px; line-height: 1.3; }
 .seats li { padding: 5px 2px; text-align: center; border-bottom: 2px solid var(--line); color: var(--mute); }
@@ -136,6 +149,7 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
 @media (max-height: 600px) {
   .ask { padding: 6px 0; } .ask .note { display: none; }
   .home h1 { font-size: 34px; margin-top: 0; } .home .fan { min-height: 170px; }
+  .home.paused ol { display: none; }
   .pv-art { width: min(100%, 44dvh); }
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -22,20 +22,21 @@
     return { list: a, rng };
   }
 
-  const SEATS = [
-    { name: '你', kind: 'human', mark: '●' },
-    { name: '阿灯', kind: 'ai', mark: '▲' },
-    { name: '小潮', kind: 'ai', mark: '◆' },
-    { name: '石头', kind: 'ai', mark: '■' }
-  ];
+  // 单人局一人对三机器；双人局由第二位真人替下小潮，两人隔席而坐，轮流间隔出题
+  const seat = (name, kind, mark) => ({ name, kind, mark });
+  const TABLES = {
+    solo: [seat('你', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('小潮', 'ai', '◆'), seat('石头', 'ai', '■')],
+    duo: [seat('甲', 'human', '●'), seat('阿灯', 'ai', '▲'), seat('乙', 'human', '◆'), seat('石头', 'ai', '■')]
+  };
+  const SEATS = TABLES.solo, seatsOf = (mode) => TABLES[mode] || SEATS;
 
   const HAND = 4, EMPTY = () => [null, null, null, null];
 
-  function newGame(seed, gameId) {
+  function newGame(seed, gameId, mode) {
     seed = seed >>> 0;
     const r = shuffle(D.CARDS.map((c) => c.id), seed);
     return {
-      gameId: gameId || 'g' + seed.toString(36), seed, rng: r.rng,
+      gameId: gameId || 'g' + seed.toString(36), seed, mode: mode === 'duo' ? 'duo' : 'solo', rng: r.rng,
       round: 1, rounds: D.ROUNDS, phase: 'compose', speaker: 0, seq: 0,
       hands: SEATS.map((_, i) => r.list.slice(i * HAND, i * HAND + HAND)), deck: r.list.slice(SEATS.length * HAND),
       drafts: EMPTY(), line: null, subs: EMPTY(), // subs[席位] = 图号
@@ -80,7 +81,7 @@
 
     if (a.type === 'next') {
       if (st.phase !== 'reveal') return no('wrong-phase');
-      if (!SEATS[a.seat] || SEATS[a.seat].kind !== 'human') return no('wrong-seat');
+      if (!SEATS[a.seat] || seatsOf(st.mode)[a.seat].kind !== 'human') return no('wrong-seat');
       if (st.round >= st.rounds) return done({ phase: 'over' });
       const speaker = (st.speaker + 1) % SEATS.length, deck = st.deck.slice(), hands = st.hands.map((h) => h.slice());
       if (deck.length >= SEATS.length) for (let i = 0; i < SEATS.length; i++) hands[(speaker + i) % SEATS.length].push(deck.shift());
@@ -140,7 +141,7 @@
   function viewFor(st, seat) {
     const waiting = pending(st);
     return JSON.parse(JSON.stringify({
-      gameId: st.gameId, round: st.round, rounds: st.rounds, phase: st.phase, speaker: st.speaker, seq: st.seq, seat,
+      gameId: st.gameId, mode: st.mode, round: st.round, rounds: st.rounds, phase: st.phase, speaker: st.speaker, seq: st.seq, seat,
       handCounts: st.hands.map((h) => h.length), scores: st.scores, history: st.history,
       waiting, canAct: waiting.includes(seat),
       publicLine: st.line, hand: st.hands[seat], draft: st.drafts[seat], myCard: st.subs[seat],
@@ -149,5 +150,45 @@
     }));
   }
 
-  D.engine = { SEATS, nextRandom, shuffle, newGame, pending, score, act, viewFor };
+  /* 从存档恢复：重算能重算的一切，任何一处对不上就返回 null，不带着坏局面继续。 */
+  function restore(x) {
+    try {
+      const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((i) => b.includes(i));
+      const need = (c) => { if (!c) throw new Error('存档无效'); };
+      const ids = D.CARDS.map((c) => c.id), PHASES = ['compose', 'submit', 'vote', 'reveal', 'over'], four = [0, 1, 2, 3];
+      need(typeof x.gameId === 'string' && TABLES[x.mode] && PHASES.includes(x.phase) && x.rounds === D.ROUNDS);
+      need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
+      const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
+      need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));
+      for (const k of ['hands', 'drafts', 'subs', 'votes', 'scores']) need(Array.isArray(x[k]) && x[k].length === 4);
+      need(x.deck.length === ids.length - 16 - 4 * (x.round - 1));
+      // 48 张图不多不少：手牌、牌堆、本轮已交、往轮用过
+      const played = x.history.slice(0, x.round - 1).flatMap((h) => h.options.map((o) => o.card));
+      need(sameSet([...x.hands.flat(), ...x.deck, ...x.subs.filter((c) => c !== null), ...played], ids));
+      four.forEach((i) => need(x.hands[i].length + (x.subs[i] === null ? 0 : 1) === HAND));
+      need(x.phase === 'compose' ? x.line === null && x.subs.every((c) => c === null) : D.lineById[x.line].cards.includes(x.subs[x.speaker]));
+      need(drawn ? sameSet(x.order, four) && x.subs.every((c) => c !== null) : x.order === null && x.votes.every((v) => v === null));
+      x.votes.forEach((v, i) => need(v === null ? !settled || i === x.speaker : four.includes(v) && i !== x.speaker && x.order[v] !== i));
+      let total = [0, 0, 0, 0];
+      const history = x.history.map((h, k) => {
+        need(h.round === k + 1 && h.speaker === k % 4 && D.lineById[h.line] && sameSet(h.options.map((o) => o.author), four) && h.options.every((o) => D.cardById[o.card]));
+        h.votes.forEach((v, i) => need(i === h.speaker ? v === null : four.includes(v) && h.options[v].author !== i));
+        const res = score(h.speaker, h.votes.map((v) => (v === null ? null : h.options[v].author)));
+        total = total.map((n, i) => n + res.rows[i].total);
+        return { round: h.round, speaker: h.speaker, line: h.line, votes: h.votes, scores: total, options: h.options, outcome: res.outcome, hits: res.hits, rows: res.rows };
+      });
+      if (settled) need(JSON.stringify(history[x.round - 1].votes) === JSON.stringify(x.votes));
+      need(total.every((n, i) => n === x.scores[i]));
+      const st = JSON.parse(JSON.stringify(Object.assign({}, x, { history, drafts: EMPTY() })));
+      // 草稿重新走一遍裁判，不合法就丢掉
+      x.drafts.forEach((d, i) => {
+        if (!d) return;
+        const r = act(st, Object.assign({ type: 'draft', seat: i, gameId: st.gameId, seq: st.seq }, d));
+        if (r.ok) st.drafts[i] = r.state.drafts[i];
+      });
+      return st;
+    } catch (e) { return null; }
+  }
+
+  D.engine = { SEATS, seatsOf, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor };
 })(typeof window !== 'undefined' ? window : globalThis);
