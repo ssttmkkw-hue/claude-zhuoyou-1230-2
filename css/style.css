@@ -37,7 +37,7 @@ h1, h2 { font-family: var(--serif); line-height: 1.25; }
 .home h1 { font-size: 40px; margin-top: 8px; }
 .home .head { position: relative; } .home .tools { position: absolute; right: 0; top: 6px; display: flex; } .home .tools .link { padding: 0 2px; color: var(--gold); }
 .home .lead { margin-top: 6px; color: var(--mute); }
-.home .tools.all { position: static; gap: 18px; } .home .tools.all .link { padding: 0; min-width: 0; } .home .tools.all + .lead { display: none; } /* 三个入口和标题挤不进一行，换到标题下面，顶替那句引子 */
+.home .tools.all { position: static; gap: 18px; } .home .tools.all .link { padding: 0; min-width: 44px; } .home .tools.all + .lead { display: none; } /* 三个入口和标题挤不进一行，换到标题下面，顶替那句引子 */
 .home .fan { flex: 1; min-height: 200px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
 .entry { display: grid; justify-items: center; }
 .entry .stamp { width: min(100%, 24vh, 200px); }
@@ -249,6 +249,17 @@ details[open] summary::after { content: "收起"; }
 summary .stamp { flex: none; width: 64px; } summary small { display: block; font-size: 13px; color: var(--mute); }
 summary b { font-family: var(--serif); font-size: 16px; line-height: 1.35; }
 details ul { list-style: none; padding: 0; font-size: 14px; } details li { padding: 3px 0; }
+
+/* 交接页的步骤；一起指 */
+.stint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 0; list-style: none; font-weight: 600; } .stint li { display: flex; align-items: center; gap: 8px; }
+.stint li + li::before { content: "→"; color: var(--mute); } .stint li:first-child, .stint li:not(.then) { color: var(--gold); }
+.tick { font: 700 44px/1 var(--serif); text-align: center; } .marks i { padding: 0 2px; color: var(--c); font-style: normal; font-size: 16px; }
+/* 颜色名 */
+.hue { position: absolute; right: 11px; top: 11px; padding: 1px 7px; background: var(--paper); color: var(--ink); font-size: 14px; font-weight: 700; border-radius: 3px; box-shadow: 0 0 0 1.5px var(--ink); } .reveal .hue { top: 22px; } .pv-art { position: relative; }
+/* 想到两处 */
+.apart { list-style: none; padding: 0; } .apart li { padding: 10px 0; border-bottom: 1px solid var(--line); } .apart small { display: block; font-size: 13px; color: var(--mute); } .apart li > p:first-child b { font: 700 17px/1.4 var(--serif); overflow-wrap: anywhere; }
+.apart li > div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; } .apart figure { margin: 0; min-width: 0; } .apart figcaption { margin-top: 4px; font-size: 14px; line-height: 1.4; } .apart figcaption b { display: block; color: var(--c); }
+.caught { font-size: 15px; } .caught span { display: block; padding: 3px 0; text-wrap: pretty; }
 
 /* 高屏：草稿条展开成一张信纸，填住图卡下方的空白 */
 .mini { display: none; }

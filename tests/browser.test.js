@@ -36,7 +36,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       if (m.method === 'Runtime.consoleAPICalled' || m.method === 'Log.entryAdded') problems.push(JSON.stringify(m.params));
       if (m.method === 'Network.requestWillBeSent') requests.push(m.params.request.url);
     };
-    const cdp = (method, params = {}) => new Promise((r, j) => { const late = setTimeout(() => j(new Error(tag + ' ' + method + ' 30 秒无响应')), 30000); wait.set(++id, (m) => (clearTimeout(late), m.error ? j(new Error(method + m.error.message)) : r(m.result))); ws.send(JSON.stringify({ id, method, params })); });
+    const raw = (method, params = {}) => new Promise((r, j) => { const late = setTimeout(() => j(new Error(tag + ' ' + method + ' 30 秒无响应')), 30000); wait.set(++id, (m) => (clearTimeout(late), m.error ? j(new Error(method + m.error.message)) : r(m.result))); ws.send(JSON.stringify({ id, method, params })); });
+    // 刷新和跳转后等新页面画好再往下走，机器忙时固定时间不够；最多等 10 秒，之后交给各项检查自己报错
+    const cdp = async (method, params) => {
+      if (method !== 'Page.reload' && method !== 'Page.navigate') return raw(method, params);
+      await raw('Runtime.evaluate', { expression: 'window.stale=1' }); const r = await raw(method, params);
+      for (let i = 0; i < 100; i++) { const x = await raw('Runtime.evaluate', { expression: `!window.stale&&document.readyState==='complete'&&!!document.querySelector('#app h1')`, returnByValue: true }).catch(() => null); if (x && x.result.value) break; await sleep(100); }
+      return r;
+    };
     const js = async (expression) => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression + '\n' + r.exceptionDetails.exception.description); return r.result.value; };
     for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cdp(d + '.enable');
 
@@ -418,6 +425,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         await tap('summary'); await audit('over'); await tap('[data-act=again]'); assert.equal(await saved(), lv); assert.match(await js(`document.querySelector('.draft').textContent`), lv === 'easy' ? /只看物件/ : /看重物件/);
       } await js('localStorage.clear()'); await size(390, 844); console.log('✓ 机器水平');
     }
+    // 一起指：交完图不再传手机；先数三下再记票，自己的图记不进去，重记、刷新、中途改轮流投都不丢不漏；牌面从不标作者
+    for (const [mode, four] of [['trio', ['小明同学', '阿芳', '外婆']], ['quad', ['小明同学', '外婆家的', '阿芳', '老王']]]) for (const [w, h] of [[320, 568], [390, 844], [1363, 768]]) {
+      tag = `table-${mode}-${w}`; await size(w, h); await js('localStorage.clear()'); await js(`localStorage.setItem('dream-mailbox-names',${JSON.stringify(JSON.stringify(four.concat('丁').slice(0, 4)))});localStorage.setItem('dream-mailbox-party','${mode}')`); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await tap('[data-n="4"]'); await tap(`[data-mode=${mode}]`); await audit('setup'); await tap('#mn-bar [data-act=start]');
+      const saved = () => js(`JSON.parse(localStorage.getItem('${KEY}'))`), human = (g) => (mode === 'trio' ? [0, 2, 3] : [0, 1, 2, 3]).filter((i) => i !== g.speaker), say = () => js(`document.querySelector('.draft').innerText`);
+      for (let r = 1; r <= (w === 320 ? 4 : 2); r++) {
+        let passes = 0; for (; await has('[data-act=take]'); passes++) { if (r === 1) await audit('cover-' + passes); assert.match(await js(`document.querySelector('.stint').innerText`), /传给|放到桌上/); await tap('[data-act=take]'); await tap('.card'); if ((await saved()).phase === 'compose') { await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); } else await tap('#pv-send'); }
+        const g = await saved(), W = human(g); assert.equal(g.phase, 'vote'); assert.equal(passes, mode === 'quad' ? 4 : g.speaker === 1 ? 3 : 3); assert.equal(await has('.table'), true); assert.equal(await count('.card .own'), 0, '不能标出谁交了哪张'); await audit(`look-${r}`);
+        await tap('.card[data-i="1"]'); assert.equal(await open('preview'), true, '没数之前点图是看大图'); assert.equal(await js(`document.getElementById('pv-send').hidden`), true); assert.doesNotMatch(await js(`document.getElementById('preview').innerText`), /你的图/); await tap('[data-act=pv-close]');
+        await tap('[data-act=tb-count]'); assert.match(await say(), /^[321]$/); if (r === 1) await audit('count'); await sleep(2600); assert.match(await say(), /指了几号/); await audit(`point-${r}`);
+        const put = async (i) => { const own = g.order.indexOf(i), no = (own + 1 + r % 3) % 4; await tap(`.card[data-i="${own}"]`); assert.equal((await saved()).drafts[i], null); assert.match(await js(`document.getElementById('toast').textContent`), /不能投这张/); await tap(`.card[data-i="${no}"]`); assert.equal((await saved()).drafts[i].no, no); return no; };
+        await put(W[0]); if (r === 1) { await tap('[data-act=tb-redo]'); assert.equal((await saved()).drafts[W[0]], null); await put(W[0]); await cdp('Page.reload'); await sleep(600); assert.match(await say(), /指了几号/, '刷新后接着记'); }
+        if (r === 2) { // 中途改成轮流投，再改回来：没确认的都清掉
+          await tap('[data-act=menu]'); await audit('menu'); await tap('[data-act=ballot][data-n=pass]'); await tap('[data-act=menu-close]'); assert.equal(await has('[data-act=take]'), true); assert.deepEqual((await saved()).drafts, [null, null, null, null]); assert.equal(await count('.card'), 0);
+          await tap('[data-act=take]'); const o = await js(`[...document.querySelectorAll('.card')].findIndex(c=>c.querySelector('.own'))`); await tap(`.card[data-i="${(o + 1) % 4}"]`); await tap('[data-act=menu]'); await tap('[data-act=ballot][data-n=table]'); await tap('[data-act=menu-close]'); assert.equal(await count('.card .own'), 0); assert.deepEqual((await saved()).drafts, [null, null, null, null]); await tap('[data-act=tb-count]'); await sleep(2700); await put(W[0]);
+        }
+        const nos = [(await saved()).drafts[W[0]].no]; for (const i of W.slice(1)) nos.push(await put(i));
+        await audit(`done-${r}`); await twice('[data-act=tb-open]'); await settle(); const x = await saved(); assert.deepEqual(W.map((i) => x.votes[i]), nos); assert.equal(x.phase, 'reveal'); await tap('[data-act=next]');
+      }
+      if (w === 320) { await audit('over'); assert.doesNotMatch(await page(), /undefined|NaN/); if (await has('.apart') && shots) { await js(`document.querySelector('.apart').scrollIntoView()`); fs.writeFileSync(path.join(shots, tag + '-apart.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); } }
+      console.log('✓ ' + tag);
+    }
+    { // 颜色名：设置里打开，刷新还记得；手牌、大图、投票、揭晓都写出来，图上的字与题库一致；教学里的放大镜
+      tag = 'hues'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await tap('[data-act=prefs]'); await audit('prefs'); await tap('[data-act=hues]'); await tap('[data-act=menu-close]'); await cdp('Page.reload'); await sleep(600); await home();
+      await tap('[data-act=lesson]'); assert.equal(await count('.card .hue'), 4); await audit('lesson'); await tap('.zoom[data-i="1"]'); assert.equal(await open('preview'), true); assert.equal(await js(`document.getElementById('pv-send').hidden`), true); await audit('lesson-big'); await tap('[data-act=pv-close]'); assert.equal(await count('.card.picked'), 0, '看大图不算选'); await tap('[data-act=ls-out]');
+      await tap('[data-act=daily]'); assert.equal(await count('.card .hue'), 4); await audit('daily'); await tap('[data-act=dl-out]'); await tap('[data-mode=solo]');
+      assert.equal(await js(`(()=>{const h=JSON.parse(localStorage.getItem('${KEY}')).hands[0];return [...document.querySelectorAll('.card .hue')].every((e,i)=>e.textContent===Dream.cardById[h[i]].tags.hue.join(' '))&&document.querySelectorAll('.card .hue').length===4})()`), true); assert.match(await labels(), /主要是.色/); await audit('hand');
+      await tap('.card'); assert.equal(await count('#pv-art .hue'), 1); await tap('.slip:not(:disabled)'); await tap('#pv-send'); await tap('#confirm [data-act=lock]'); assert.equal(await count('.card .hue'), 4); await tap('[data-act=open-votes]'); await settle(); await audit('reveal'); await tap('[data-act=menu]'); await tap('#menu [data-act=hues]'); await tap('[data-act=menu-close]'); assert.equal(await count('.card .hue'), 0); console.log('✓ 颜色名与教学放大镜');
+    }
+    { // 合作局打平：两边都标成最高，标题写打平
+      tag = 'team-tie'; await js('localStorage.clear()'); await js(`localStorage.setItem('${KEY}',JSON.stringify((()=>{const D=Dream,X=D.engine;for(let s=1;;s++){let g=X.newGame(s,'t','duo',['小明','阿芳'],4,true);while(g.phase!=='over')g=g.phase==='reveal'?X.act(g,{type:'next',seat:0,gameId:g.gameId,seq:g.seq}).state:D.ai.step(g,X.pending(g)[0]);const t=X.sides(g.scores);if(t[0]===t[1])return g}})()))`); await cdp('Page.reload'); await sleep(700);
+      assert.equal(await js(`document.querySelector('h1').textContent`), '和机器打平了'); assert.equal(await count('.sides .top'), 2); assert.equal(await js(`new Set([...document.querySelectorAll('.sides strong')].map(e=>e.textContent)).size`), 1); await audit('over'); await js('localStorage.clear()'); await size(390, 844); console.log('✓ 合作局打平');
+    }
     { // 合作局：开局时选两人一队；合计比分、配合点评逐轮核对；回看、重玩仍是合作局
       tag = 'team'; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await tap('[data-n="4"]'); await tap('[data-mode=duo]');
       assert.equal(await js(`document.querySelector('[data-act=team][aria-pressed=true]').dataset.n`), '0'); const before = await js(`document.getElementById('team-note').textContent`);
@@ -458,7 +497,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const [mode, four, turns] of [['trio', ['小明同学', '阿芳', '外婆'], [['0', '2', '3', '2'], ['2', '3', '0', '3', '2'], ['2', '3', '0', '3'], ['3', '0', '2', '0']]], ['quad', ['小明同学', '外婆家的', '阿芳', '老王'], [['0', '1', '2', '3', '2', '1'], ['1', '2', '3', '0', '3', '2'], ['2', '3', '0', '1', '0', '3'], ['3', '0', '1', '2', '1', '0']]]]) {
       tag = mode; await size(320, 568); await js('localStorage.clear()'); await cdp('Page.navigate', { url: base + '?seed=7' }); await sleep(300); await home(); await tap('[data-n="4"]'); await tap('[data-mode=duo]');
       await js(`document.getElementById('name-0').value='小明同学'`); await tap(`[data-act=people][data-n=${mode}]`); assert.equal(await js(`document.getElementById('name-0').value`), '小明同学', '换人数不应清掉称呼'); assert.equal(await count('.names input'), four.length); assert.equal(await has('[data-act=team]'), false);
-      await js(`${JSON.stringify(four)}.forEach((x,i)=>{document.getElementById('name-'+i).value=x})`); await audit('names'); await tap('#mn-bar [data-act=start]');
+      await js(`${JSON.stringify(four)}.forEach((x,i)=>{document.getElementById('name-'+i).value=x})`); await audit('names'); assert.equal(await js(`document.querySelector('[data-act=ballot][aria-pressed=true]').dataset.n`), 'table'); await tap('[data-act=ballot][data-n=pass]'); assert.equal(await js(`document.getElementById('name-1').value`), four[1], '换投票方式不应清掉称呼'); await tap('#mn-bar [data-act=start]');
       const seat = mode === 'trio' ? [four[0], '阿灯', four[1], four[2]] : four, saved = () => js(`JSON.parse(localStorage.getItem('${KEY}'))`), seen = {};
       for (let r = 1; r <= 4; r++) {
         for (let k = 0; k < turns[r - 1].length; k++) {
@@ -502,7 +541,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const level = await js(`(async()=>{const c=window.ctx,n=c.createAnalyser(),real=AudioNode.prototype.connect;AudioNode.prototype.connect=function(d,...a){if(this instanceof GainNode)real.call(this,n);return real.call(this,d,...a)};Dream.sound.play('good');AudioNode.prototype.connect=real;let m=0;const d=new Float32Array(n.fftSize);for(let i=0;i<12;i++){await new Promise(r=>setTimeout(r,30));n.getFloatTimeDomainData(d);for(const x of d)m=Math.max(m,Math.abs(x))}return m})()`); assert(level > 0.02 && level <= 1, '声波幅度 ' + level); await heard();
       await tap('[data-act=open-votes]'); const v = await heard(); assert.equal(v.length, 3, '三票三声'); assert(v[0] < v[1] && v[1] < v[2]); await tap('[data-act=skip]'); assert((await heard()).length > 0); await tap('.gems .thumb'); assert((await heard()).length > 0); await tap('.gems .thumb'); assert.equal((await heard()).length, 0, '撤章不出声');
       await tap('[data-act=menu]'); await audit('menu'); await tap('[data-act=sound]'); assert.equal(await js(`document.querySelector('#menu [data-act=sound]').textContent`), '声音关'); await tap('[data-act=menu-close]'); await tap('[data-act=next]'); await tap('.card'); await tap('#pv-send'); assert.equal((await heard()).length, 0);
-      await cdp('Page.reload'); await sleep(600); await tap('[data-act=menu]'); await tap('[data-act=home]'); assert.equal(await js(`document.querySelector('.tools [data-act=sound]').textContent`), '声音关', '刷新后仍记得'); await tap('[data-act=sound]'); assert((await heard()).length > 0, '打开时给一声'); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: p1 });
+      await cdp('Page.reload'); await sleep(600); await tap('[data-act=menu]'); await tap('[data-act=home]'); await tap('[data-act=prefs]'); assert.equal(await js(`document.querySelector('#menu [data-act=sound]').textContent`), '声音关', '刷新后仍记得'); await tap('#menu [data-act=sound]'); assert((await heard()).length > 0, '打开时给一声'); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: p1 });
       const p2 = (await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'delete window.AudioContext;delete window.webkitAudioContext' })).identifier; await cdp('Page.reload'); await sleep(600); await tap('[data-act=resume],.card').catch(() => {}); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: p2 });
       assert.equal(await js(`typeof AudioContext`), 'undefined'); await js(`Dream.sound.play('good')`); console.log('✓ 音效');
     }

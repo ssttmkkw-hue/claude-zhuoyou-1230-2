@@ -111,6 +111,17 @@
     return !w.length ? null : w.includes(holder) ? holder : st.phase === 'vote' ? w[w.length - 1] : w[0];
   }
 
+  /* 接过手机的这位要连着做哪几步，做完交给谁。交接页拿来提前说清楚。table：投票时放桌上一起指，不传手机。
+     then：下一位的席位；'table' 是放到桌上；null 是大家一起看结果。 */
+  function stint(st, seat, table) {
+    const after = (phase, patch) => nextHuman(Object.assign({}, st, { phase }, patch), null), fill = (l) => l.map((x, i) => (i === seat ? 0 : x));
+    if (st.phase === 'compose') return { steps: ['compose'], then: after('submit') };
+    if (st.phase === 'vote') return { steps: ['vote'], then: after('vote', { votes: fill(st.votes) }) };
+    const more = after('submit', { subs: fill(st.subs) });
+    if (more !== null) return { steps: ['submit'], then: more };
+    return table ? { steps: ['submit'], then: 'table' } : { steps: ['submit', 'vote'], then: after('vote', { votes: fill(st.votes) }) };
+  }
+
   /* 这句话能不能配这张图。题库句看关联；自写句在真人各算各分的多人局随便写，单人局和合作局（team）至少一个词要和图沾边，
      否则机器全凭乱猜，反而最容易“部分猜中”，成了稳赚的漏洞。 */
   const KINDS = D.KINDS;
@@ -292,5 +303,5 @@
     } catch (e) { return null; }
   }
 
-  D.engine = { bond, honours, moments, SAY_MAX, free, isMode, PEOPLE, nextHuman, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits, stack };
+  D.engine = { bond, honours, moments, SAY_MAX, free, isMode, PEOPLE, nextHuman, stint, sides, kindOf, LEVELS, levelOf, SEATS, seatsOf, cleanNames, restore, nextRandom, shuffle, newGame, pending, score, act, viewFor, touches, fits, stack };
 })(typeof window !== 'undefined' ? window : globalThis);

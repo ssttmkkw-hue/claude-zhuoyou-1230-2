@@ -451,6 +451,34 @@ test('传机顺序：交图顺着坐次，投票倒着传回，正拿着的人�
     assert.deepEqual(passes, per, mode);
   }
 });
+test('交接页的步骤：说要做几步、做完给谁，与实际传机逐次一致；一起指时四人局每轮四次、三人局三次', () => {
+  const E = D.engine;
+  for (const [mode, table, most] of [['duo', false, 3], ['trio', false, 5], ['quad', false, 6], ['trio', true, 3], ['quad', true, 4]]) for (let seed = 0; seed < 12; seed++) {
+    let g = newGame(seed, 'x', mode, undefined, 4), me = null, plan = null, did = [], times = 0;
+    const check = (to) => { if (plan) { assert.deepEqual(did, plan.steps, mode); assert.equal(plan.then, to, mode); } plan = null; did = []; me = null; };
+    while (g.phase !== 'over') {
+      if (g.phase === 'reveal') { check(null); assert(times <= most && times >= most - (mode === 'quad' ? 0 : 1), `${mode} ${times}`); times = 0; g = ok(g, 'next'); continue; }
+      const ai = pending(g).find((i) => E.seatsOf(mode)[i].kind === 'ai'); if (ai !== undefined) { g = D.ai.step(g, ai); continue; }
+      if (table && g.phase === 'vote') { if (plan) { assert.equal(plan.then, 'table'); assert.deepEqual(did, plan.steps); plan = null; did = []; me = null; } g = D.ai.step(g, pending(g)[0]); continue; }
+      const to = E.nextHuman(g, me); if (to !== me) { check(to); me = to; plan = E.stint(g, to, table); times++; }
+      did.push(g.phase); g = D.ai.step(g, to);
+    }
+  }
+});
+test('想到两处：两张图确实是两人各自认准的，共同标签属实，先取最不像的；每轮至多一对，不拿机器之间的分歧凑数', () => {
+  const seen = { meant: 0, saw: 0 };
+  for (const mode of ['solo', 'duo', 'trio', 'quad']) for (let seed = 0; seed < 40; seed++) {
+    const g = playAll(seed, null, mode), t = D.engine.seatsOf(mode), l = D.bonds.apart(g, 8), pickOf = (h, i) => h.options.find((o, k) => (i === h.speaker ? o.author === i : h.votes[i] === k)).card;
+    assert.equal(new Set(l.map((x) => x.round)).size, l.length); assert.deepEqual(D.bonds.apart(g), l.slice(0, 2));
+    l.forEach((x, k) => {
+      const h = g.history[x.round - 1], [p, q] = x.cards; seen[x.kind]++; assert.notEqual(p, q); assert.equal(x.line, h.line); assert.deepEqual(x.cards, [pickOf(h, x.a), pickOf(h, x.b)]);
+      if (x.kind === 'meant') assert.equal(x.a, h.speaker); else { assert.equal(t[h.speaker].kind, 'ai'); assert.notEqual(mode, 'solo'); }
+      assert(mode === 'solo' ? x.a === 0 || x.b === 0 : t[x.a].kind === 'human' && t[x.b].kind === 'human');
+      assert.deepEqual(x.common, D.tagsOf(D.cardById[p]).filter((y) => D.tagsOf(D.cardById[q]).includes(y))); if (k) assert(x.common.length >= l[k - 1].common.length);
+    });
+  }
+  assert(seen.meant > 100 && seen.saw > 20, JSON.stringify(seen)); assert.deepEqual(D.bonds.apart(newGame(1)), []);
+});
 test('机器水平：三档各按自己的办法交图、投票；存档只认三档，旧存档算普通；看不到的信息不影响动作', () => {
   const E = D.engine, run = (seed, level, mode, watch) => { let g = newGame(seed, 'x', mode, undefined, 8, false, level); while (g.phase !== 'over') { if (watch) watch(g); g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); } return g; };
   assert.deepEqual(newGame(5, 'x', 'solo', undefined, 8, false, 'mid'), newGame(5, 'x')); for (const x of [undefined, 'zz', 1]) assert(!('level' in newGame(5, 'x', 'solo', undefined, 8, false, x)));

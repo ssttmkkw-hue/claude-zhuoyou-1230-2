@@ -48,5 +48,18 @@
     const r = s.read / s.asked;
     return r < 0.4 ? '和闭着眼投差不多，正好多聊聊。' : r < 0.65 ? '比闭着眼投准得多。' : '你们常常看到同一处。';
   }
-  D.bonds = { GAMES, named, read, log, find, sum, verdict };
+  /* 想到两处：同一句话，两个人认准了不同的图。每轮至多取一对，先取两张图最不像的（共同标签最少），同样不像取先出现的。
+     meant：a 出的题，b 投了别的；saw：机器出的题，a 和 b 各投各的。只摆出两张图，不评价人。 */
+  function apart(st, max) {
+    const t = X.seatsOf(st.mode, st.names, st.guest), human = (i) => t[i].kind === 'human', common = (x, y) => D.KINDS.flatMap((k) => D.cardById[x].tags[k].filter((q) => D.cardById[y].tags[k].includes(q)));
+    const all = st.history.flatMap((h) => {
+      const at = (i) => h.options[h.votes[i]].card, answer = h.options.find((o) => o.author === h.speaker).card, out = [], add = (kind, a, b, x, y) => { if (x !== y) out.push({ round: h.round, line: h.line, kind, a, b, cards: [x, y], common: common(x, y) }); };
+      const voters = [0, 1, 2, 3].filter((i) => i !== h.speaker), who = voters.filter(human);
+      if (st.mode === 'solo' ? true : human(h.speaker)) for (const i of st.mode === 'solo' && human(h.speaker) ? voters : who) add('meant', h.speaker, i, answer, at(i));
+      else who.forEach((a, k) => who.slice(k + 1).forEach((b) => add('saw', a, b, at(a), at(b))));
+      return out.sort((x, y) => x.common.length - y.common.length).slice(0, 1);
+    });
+    return all.sort((x, y) => x.common.length - y.common.length || x.round - y.round).slice(0, max || 2);
+  }
+  D.bonds = { apart, GAMES, named, read, log, find, sum, verdict };
 })(typeof window !== 'undefined' ? window : globalThis);
