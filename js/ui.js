@@ -77,6 +77,11 @@
     putAlbum([x].concat(album().filter((o) => o.card !== x.card || o.line !== x.line)));
   }
 
+  /* 书架：写完的同图异梦整本留着，只存在本机。 */
+  const SHELF = 'dream-mailbox-shelf';
+  const shelf = () => { try { return D.write.readShelf(JSON.parse(localStorage.getItem(SHELF))); } catch (e) { return []; } };
+  function putShelf(l) { try { localStorage.setItem(SHELF, JSON.stringify(l)); return true; } catch (e) { return false; } }
+
   /* 默契簿：填过称呼的人跨局对上几次，只存在本机。 */
   const BONDS = 'dream-mailbox-bonds', B = D.bonds;
   const bondBook = () => { try { return B.read(JSON.parse(localStorage.getItem(BONDS))); } catch (e) { return []; } };
@@ -181,7 +186,7 @@
     if (moved) { window.scrollTo(0, 0); const h = app.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true }); }
   }
   const tastes = () => seats().map((s, i) => (s.kind === 'ai' ? `${s.name}${X.levelOf(game) === 'easy' ? '只看' : '看重'}${D.ai.favorite(i, game.guest)}` : '')).filter(Boolean).join('，');
-  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? '出题不露偏好，它们别的也会顾到。机器出的题，贴得过分的图不投；只说一个词的句子，就投这个词最显眼的图。' : '出题也多半从这里想起。'}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
+  const levelNote = () => !bots() ? '这一局没有机器，四位都是真人。' : `机器是${LEVEL_NAME[X.levelOf(game)]}。${tastes()}。${X.levelOf(game) === 'hard' ? `出题不露偏好，它们别的也会顾到。${game.guest ? '阿远出题藏得深一点，要多想一步。' : ''}机器出的题，贴得过分的图不投；只说一个词的句子，就投这个词最显眼的图。` : '出题也多半从这里想起。'}${X.levelOf(game) === 'easy' ? '' : '寓意和颜色它们也会想到一点，比如离别、陪伴，或者哪张图最红。'}`;
   const list = (tags) => `「${tags.join('、')}」`;
   // 一次错投的原因，与机器投票用的是同一套算式
   function whyWrong(m) {
@@ -311,12 +316,16 @@
       ${n > 1 ? `<div class="names">${(list || names(n)).map((x, i) => `<label><span>第${'一二三四'[i]}位</span><input id="name-${i}" type="text" maxlength="4" autocomplete="off" value="${x}"></label>`).join('')}</div>` : ''}
       <p>${['阿灯、小潮和石头也各挑一句，看看你们想的一不一样。', '阿灯和石头也各挑一句，混在里面。', '阿灯也挑一句，混在里面。', '四位各写一句。'][n - 1]}</p>`;
   }
+  // 一本里的三页，刚写完和从书架翻开都这么排。shelfAt：书架上第几本，刚写完的没有
+  const leaves = (b, shelfAt) => { const S = W.seatsOf(b); return b.pages.map((p, k) => `<article class="leaf">${stamp(p.card)}<div><ul>${p.order.map((i) => `<li${p.gem === i ? ' class="gem"' : ''}><small class="s${i}">${S[i].mark} ${S[i].name}${p.gem === i ? '，最妙' : ''}</small><b>${text(p.lines[i])}</b></li>`).join('')}</ul><button class="link" data-act="poster" data-page="${k}"${shelfAt === undefined ? '' : ` data-shelf="${shelfAt}"`}>做成图片</button></div></article>`).join(''); };
+  const writersOf = (b) => W.seatsOf(b).filter((s) => s.kind === 'human').map((s) => s.name).join('、');
+  const shelfLink = () => { const k = shelf().length; return k ? `<button class="link" data-act="shelf">翻看写过的 ${k} 本</button>` : ''; };
   function renderBook() {
     const b = book, S = W.seatsOf(b), n = (i) => S[i].name, many = b.mode !== 'solo', at = `第 ${bookPage()} 张，共 ${W.PAGES} 张`, out = '<button class="btn ghost menu" data-act="wr-out">退出</button>', who = W.next(b);
     const said = (id) => `<span>${phrase(id)}</span>`;
     if (b.phase === 'over') {
-      app.innerHTML = `<section class="screen over book"><div class="ask"><h1>同一张图，各有各的梦</h1><p class="note">${b.pages.some((p) => p.gem !== undefined) ? '盖过章的已经收进剪贴簿。' : ''}这一本不会留下，想留就做成图片。</p></div>
-        ${b.pages.map((p, k) => `<article class="leaf">${stamp(p.card)}<div><ul>${p.order.map((i) => `<li${p.gem === i ? ' class="gem"' : ''}><small class="s${i}">${S[i].mark} ${n(i)}${p.gem === i ? '，最妙' : ''}</small><b>${text(p.lines[i])}</b></li>`).join('')}</ul><button class="link" data-act="poster" data-page="${k}">做成图片</button></div></article>`).join('')}
+      app.innerHTML = `<section class="screen over book"><div class="ask"><h1>同一张图，各有各的梦</h1><p class="note">${shelf().some((x) => x.id === b.id) ? '这一本已经收上书架，从首页的“同图异梦”进去就能翻。' : '这一本没能存下来，想留就做成图片。'}${b.pages.some((p) => p.gem !== undefined) ? '盖过章的另收进剪贴簿。' : ''}</p><button class="link" data-act="poster" data-whole="1">整本做成一张图片</button></div>
+        ${leaves(b)}
         <div class="bar stick"><button class="btn ghost" data-act="wr-out">回首页</button><button class="btn main" data-act="wr-again">再写一本</button></div></section>`;
       return;
     }
@@ -568,9 +577,17 @@
     return decoy || only ? `<h2>本局瞬间</h2><ul class="gem-list moments">${decoy ? li(decoy, `${n(decoy.seat)}用这张骗到 ${decoy.n} 个人`) : ''}${only ? li(only, `只有${n(only.seat)}看懂了${n(only.speaker)}`) : ''}</ul>` : '';
   }
   // 同一句话，两个人认准了不同的图：并排摆出来，由他们自己聊
+  // 默契纪念卡：两个人、几次机会对上几次，配上想到两处的两张图。单人局里的“你”写成“我”，发给别人才读得通
+  function keepsake(x) {
+    const n = (i) => (seats()[i].name === '你' ? '我' : seats()[i].name), r = X.bond(game.history, x.a, x.b), tags = x.common.filter((t) => t !== '人'), two = x.cards.length > 1;
+    return { title: (n(x.b) === '我' ? [x.b, x.a] : [x.a, x.b]).map(n).join('和'), sub: `${r.asked} 次机会，对上 ${r.read} 次`, cards: x.cards, line: x.line,
+      caps: two ? [`${n(x.a)}${x.kind === 'meant' ? '想的' : '看到的'}是这张`, `${n(x.b)}看到的是这张`] : [`${n(x.b)}接住了${n(x.a)}的这一句`],
+      note: !two ? '同一句话，想到一处' : tags.length ? `同一句话，想到两处。两张图里都有${list(tags.slice(0, 4))}` : '同一句话，想到两处' };
+  }
+  const keepBtn = (k) => `<button class="link" data-act="poster" data-pair="${k}">做成纪念卡</button>`;
   function apartHtml() {
-    const l = B.apart(game), n = (i) => seats()[i].name; if (!l.length) return '';
-    return `<h2>同一句话，想到两处</h2><ul class="apart">${l.map((x) => { const tags = x.common.filter((t) => t !== '人'), cap = x.kind === 'meant' ? ['想的是', '看到的是'] : ['看到的是', '看到的是']; return `<li><p><small>第 ${x.round} 轮</small><b>「${text(x.line)}」</b></p><div>${x.cards.map((c, k) => `<figure>${stamp(c)}<figcaption class="s${k ? x.b : x.a}"><b>${seatName(k ? x.b : x.a)}</b>${cap[k]}这张</figcaption></figure>`).join('')}</div><p class="note">${tags.length ? `两张图里都有${list(tags)}。` : '两张图几乎没有一样的东西，却都接得住这句话。'}</p></li>`; }).join('')}</ul>`;
+    const l = B.apart(game), n = (i) => seats()[i].name; if (!l.length) return B.caught(game) ? `<p>${keepBtn('caught')}</p>` : '';
+    return `<h2>同一句话，想到两处</h2><ul class="apart">${l.map((x, k0) => { const tags = x.common.filter((t) => t !== '人'), cap = x.kind === 'meant' ? ['想的是', '看到的是'] : ['看到的是', '看到的是']; return `<li><p><small>第 ${x.round} 轮</small><b>「${text(x.line)}」</b></p><div>${x.cards.map((c, k) => `<figure>${stamp(c)}<figcaption class="s${k ? x.b : x.a}"><b>${seatName(k ? x.b : x.a)}</b>${cap[k]}这张</figcaption></figure>`).join('')}</div><p class="note">${tags.length ? `两张图里都有${list(tags)}。` : '两张图几乎没有一样的东西，却都接得住这句话。'}</p>${keepBtn(k0)}</li>`; }).join('')}</ul>`;
   }
   const posterBtn = (x, back) => `<button class="link" data-act="poster" data-card="${x.card}" data-line="${esc(x.line)}" data-day="${x.day}"${back ? ' data-back="1"' : ''}>做成图片</button>`;
   function renderOver(v) {
@@ -635,7 +652,7 @@
   const choose = (v, i) => send('draft', v.phase === 'vote' ? { no: i } : { card: v.hand[i] });
   function step(n) { const c = pool(view()).length; if (c < 2) return; shown = (shown + n + c) % c; renderPreview(); }
 
-  function sheet(title, body, bar) { $('mn-title').textContent = title; $('mn-body').innerHTML = body; $('mn-bar').innerHTML = bar; menuBox.showModal(); $('mn-bar').querySelector('[data-act=menu-close],[data-act=album]').focus(); guard(); }
+  function sheet(title, body, bar) { $('mn-title').textContent = title; $('mn-body').innerHTML = body; $('mn-bar').innerHTML = bar; menuBox.showModal(); $('mn-bar').querySelector('[data-act=menu-close],[data-act=album],[data-act=shelf],[data-act=shelf-open]').focus(); guard(); }
   const teamNote = () => (team ? TEAM_RULE : '四个人各算各的分，最高的赢。');
   const ballotNote = () => { const n = game ? X.PEOPLE[game.mode] : X.PEOPLE[people]; return ballot === 'table' ? `交完图把手机放桌上，数三下同时伸手。一轮约传 ${n === 3 ? 3 : 4} 次。` : `各自偷偷投，一轮约传 ${n === 3 ? 5 : 6} 次。`; };
   const ballotHtml = () => `<div class="length" role="group" aria-label="怎么投票">${[['table', '一起指'], ['pass', '轮流投']].map(([k, t]) => `<button data-act="ballot" data-n="${k}" aria-pressed="${k === ballot}"><b>${t}</b></button>`).join('')}</div><p id="ballot-note">${ballotNote()}</p>`;
@@ -721,8 +738,8 @@
     },
     write(b) {
       const old = bookLoad();
-      if (old && b.dataset.act === 'write') sheet('接着写上次那本？', `<p>${X.PEOPLE[old.mode] > 1 ? `${W.seatsOf(old).filter((s) => s.kind === 'human').map((s) => s.name).join('、')}一起写的，` : ''}写到第 ${old.pages.length + (old.phase === 'open' ? 0 : 1)} 张。新开一本，旧的就没了。</p>`, '<button class="btn main" data-act="wr-resume">接着写</button><button class="btn ghost" data-act="wr-new">新开一本</button><button class="btn ghost menu" data-act="menu-close">返回</button>');
-      else sheet('同图异梦', `<p>看同一张图，各写一句，再猜哪句是谁写的。一本三张图，没有分数。</p><div id="setup">${writeSetup()}</div>`, '<button class="btn main" data-act="wr-start">开始写</button><button class="btn ghost" data-act="menu-close">返回</button>');
+      if (old && b.dataset.act === 'write') sheet('接着写上次那本？', `<p>${X.PEOPLE[old.mode] > 1 ? `${writersOf(old)}一起写的，` : ''}写到第 ${old.pages.length + (old.phase === 'open' ? 0 : 1)} 张。新开一本，旧的就没了。</p>${shelfLink()}`, '<button class="btn main" data-act="wr-resume">接着写</button><button class="btn ghost" data-act="wr-new">新开一本</button><button class="btn ghost menu" data-act="menu-close">返回</button>');
+      else sheet('同图异梦', `<p>看同一张图，各写一句，再猜哪句是谁写的。一本三张图，没有分数。</p><div id="setup">${writeSetup()}</div>${shelfLink()}`, '<button class="btn main" data-act="wr-start">开始写</button><button class="btn ghost" data-act="menu-close">返回</button>');
     },
     'wr-new'(b) { menuBox.close(); acts.write(b); },
     'wr-people'(b) { // 换人数时留住已经填好的称呼
@@ -744,7 +761,7 @@
     'wr-open'() { if (bookSend('open')) { D.sound.play('answer'); guard(); render(true); } },
     'wr-guess'(b) { const i = Number(b.dataset.i); if (book.phase !== 'guess') return; guessNext(i); render(); app.querySelector(`[data-act=wr-guess][data-i="${i}"]`).focus({ preventScroll: true }); },
     'wr-gem'(b) { const no = Number(b.dataset.i); if (!bookSend('gem', { no })) return; if (book.pages[book.pages.length - 1].gem === no) D.sound.play('seal'); render(); app.querySelector(`[data-act=wr-gem][data-i="${no}"]`).focus({ preventScroll: true }); },
-    'wr-next'() { const p = book.pages[book.pages.length - 1]; if (!bookSend('next')) return; if (p.gem !== undefined) keep(p.card, p.lines[p.gem]); if (book.phase === 'over') D.sound.play('over'); held = false; guard(); render(true); },
+    'wr-next'() { const p = book.pages[book.pages.length - 1]; if (!bookSend('next')) return; if (p.gem !== undefined) keep(p.card, p.lines[p.gem]); if (book.phase === 'over') { D.sound.play('over'); putShelf(W.shelve(shelf(), book, today())); } held = false; guard(); render(true); },
     'wr-out'() { if (book.phase === 'over') bookDrop(); book = null; held = false; guard(); render(true); },
     daily() { const d = D.daily.of(today()), r = dailyRecord(d); daily = { d, r, at: r.picks.length, no: -1, open: false }; guard(); render(true); },
     'dl-next'() { daily.at++; daily.no = -1; daily.open = false; if (daily.at > 2) D.sound.play('over'); guard(); render(true); },
@@ -791,20 +808,37 @@
       if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '确定撕？'; return; }
       const l = bondBook(); l.splice(Number(b.dataset.i), 1); putBonds(l); render(); acts.bonds();
     },
+    shelf() {
+      if (menuBox.open) menuBox.close();
+      const l = shelf();
+      sheet('书架', l.length ? `<p>写完的同图异梦都在这里，只存在这台手机上，留最近 ${W.SHELF} 本。</p><ul class="book-list">${l.map((x, i) => `<li><button class="spine" data-act="shelf-open" data-i="${i}"><span class="trio">${x.pages.map((p) => stamp(p.card, false)).join('')}</span><span><small>${[x.day.replace(/-/g, '.'), `${writersOf(x)}写的`].filter(Boolean).join('，')}</small><b>「${text(x.pages[0].lines[x.pages[0].gem === undefined ? 0 : x.pages[0].gem])}」</b></span></button></li>`).join('')}</ul>` : '<p>还是空的。写完一本，就会收在这里。</p>', '<button class="btn main" data-act="menu-close">合上</button>');
+      menuBox.scrollTop = 0;
+    },
+    'shelf-open'(b) {
+      const i = Number(b.dataset.i), x = shelf()[i]; if (menuBox.open) menuBox.close(); if (!x) { acts.shelf(); return; }
+      sheet(`${writersOf(x)}写的一本`, `<p class="note">${x.day.replace(/-/g, '.')}</p><div class="ops"><button class="link" data-act="poster" data-whole="1" data-shelf="${i}">整本做成一张图片</button><button class="link" data-act="shelf-del" data-i="${i}">扔掉这本</button></div>${leaves(x, i)}`, '<button class="btn main" data-act="shelf">放回书架</button>');
+      menuBox.scrollTop = 0;
+    },
+    'shelf-del'(b) { // 先问一次，再点才扔
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '确定扔？'; return; }
+      const l = shelf(); l.splice(Number(b.dataset.i), 1); putShelf(l); acts.shelf();
+    },
     // 画成图片：先开弹层再画，画好了才给保存和分享。系统不支持分享就只给保存
     async poster(b) {
-      const { line, day, back } = b.dataset, page = b.dataset.page && book.pages[b.dataset.page], card = page ? page.card : b.dataset.card, leave = back ? '<button class="btn ghost" data-act="album">回剪贴簿</button>' : '<button class="btn ghost" data-act="menu-close">关闭</button>';
+      const { line, day, back, whole, pair } = b.dataset, from = b.dataset.shelf, src = from === undefined ? book : shelf()[from]; if (from !== undefined && !src) { acts.shelf(); return; } // 别的标签页刚扔掉的
+      const page = b.dataset.page && src.pages[b.dataset.page], card = page ? page.card : b.dataset.card, names = whole && W.seatsOf(src).map((s) => (s.name === '你' ? '我' : s.name)), keep2 = pair && keepsake(pair === 'caught' ? B.caught(game) : B.apart(game)[pair]);
+      const said = (p) => `${D.cardById[p.card].alt}。配文：${p.order.map((i) => D.lineOf(p.lines[i]).text).join('；')}`, leave = from !== undefined ? `<button class="btn ghost" data-act="shelf-open" data-i="${from}">回这一本</button>` : back ? '<button class="btn ghost" data-act="album">回剪贴簿</button>' : '<button class="btn ghost" data-act="menu-close">关闭</button>';
       if (menuBox.open) menuBox.close();
-      sheet('做成图片', '<div class="poster" id="poster"></div><p id="poster-note" role="status">正在画……</p>', leave); menuBox.scrollTop = 0;
+      sheet('做成图片', `<div class="poster${whole ? ' tall' : ''}" id="poster"></div><p id="poster-note" role="status">正在画……</p>`, leave); menuBox.scrollTop = 0;
       const box = $('poster'), note = $('poster-note'), live = () => box.isConnected && menuBox.open;
-      let made; try { made = page ? await D.posterPage(page, today()) : await D.poster(card, line, day); } catch (e) { if (live()) note.textContent = '这个浏览器画不出图片，可以截屏留念。'; return; }
+      let made; try { made = whole ? await D.posterBook(src.pages, names, src.day || today()) : keep2 ? await D.posterPair(keep2, today()) : page ? await D.posterPage(page, from === undefined ? today() : src.day) : await D.poster(card, line, day); } catch (e) { if (live()) note.textContent = '这个浏览器画不出图片，可以截屏留念。'; return; }
       if (!live()) return;
-      const img = new Image(); img.alt = `${D.cardById[card].alt}。配文：${page ? page.order.map((i) => D.lineOf(page.lines[i]).text).join('；') : D.lineOf(line).text}`; img.src = made.src; box.append(img);
+      const img = new Image(); img.alt = whole ? src.pages.map(said).join('。') : keep2 ? `${keep2.title}，${keep2.sub}。${keep2.cards.map((c, i) => `${keep2.caps[i]}：${D.cardById[c].alt}`).join('。')}。配文：${D.lineOf(keep2.line).text}` : page ? said(page) : `${D.cardById[card].alt}。配文：${D.lineOf(line).text}`; img.src = made.src; box.append(img);
       const file = typeof File === 'function' && new File([made.blob], '梦境投稿箱.png', { type: 'image/png' });
       let can = false; try { can = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { /* 不支持 */ }
       if (posterUrl) URL.revokeObjectURL(posterUrl); posterUrl = URL.createObjectURL(made.blob); posterFile = file;
       $('mn-bar').insertAdjacentHTML('afterbegin', `${can ? '<button class="btn main" data-act="share">分享</button>' : ''}<a class="btn ${can ? 'ghost' : 'main'}" href="${posterUrl}" download="梦境投稿箱.png">保存图片</a>`);
-      note.textContent = '点保存没反应时，长按上面的图也能存。';
+      note.textContent = `${whole || keep2 ? '图上写着各位的称呼。' : ''}点保存没反应时，长按上面的图也能存。`;
     },
     share() { navigator.share({ files: [posterFile] }).catch((e) => { if (e.name !== 'AbortError' && $('poster-note')) $('poster-note').textContent = '没能分享出去，先保存图片再发吧。'; }); },
     'album-del'(b) { // 先问一次，再点才撕

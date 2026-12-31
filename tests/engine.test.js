@@ -653,6 +653,34 @@ test('同图异梦：人写的和机器挑的凑满四句，不重句、不用�
   for (const bad of [null, {}, { ...copy(b), phase: 'x' }, { ...copy(b), order: [0, 0, 1, 2] }, { ...copy(b), at: 99 }, { ...copy(b), lines: [null, 's01', 's02', 's03'] }, { ...copy(b), pages: [] }, { ...copy(b), phase: 'over' }]) assert.equal(W.restore(bad), null);
   let c = W.create(1, 'b', 'solo'), n = 0; while (W.act(c, { type: 'swap', seq: c.seq }).ok) { c = W.act(c, { type: 'swap', seq: c.seq }).book; n++; } assert.equal(n, D.CARDS.length - 3); for (let i = 0; i < 3; i++) for (const [t, x] of [['write', { text: '好' + i }], ['open'], ['next']]) c = go(c, t, x); assert.equal(c.phase, 'over');
 });
+test('老手档的阿远：出题藏深一点，只看公开图库；别的席位、别的水平照旧；胜率不再垫底太多', () => {
+  const mk = (s, lv, on) => newGame(s, 'x', 'solo', undefined, 8, false, lv, '', on), end = (g) => { while (g.phase !== 'over') g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); return g; };
+  const depth = (lv, on, seat) => { let sum = 0, n = 0; for (let s = 0; s < 200; s++) for (const h of end(mk(s, lv, on)).history) if (h.speaker === seat) { sum += percentile(h.options.find((o) => o.author === seat).card, h.line); n++; } return sum / n; };
+  const deep = depth('hard', true, 2), rest = [depth('hard', true, 1), depth('hard', true, 3), depth('hard', false, 2), depth('mid', true, 2)]; assert(rest.every((x) => x > deep + 0.05), deep + ' ' + rest);
+  for (let s = 0; s < 200; s++) { let g = mk(s, 'hard', true); while (g.phase !== 'over' && !(g.phase === 'compose' && g.speaker === 2)) g = g.phase === 'reveal' ? ok(g, 'next') : D.ai.step(g, pending(g)[0]); const f = copy(g); [f.hands[0], f.hands[1]] = [f.hands[1], f.hands[0]]; f.deck.reverse(); assert.deepEqual(D.ai.decide(viewFor(f, 2), 5), D.ai.decide(viewFor(g, 2), 5)); }
+  const N = 3000, win = [0, 0, 0, 0]; for (let s = 0; s < N; s++) { const g = end(mk(s + 9000, 'hard', true)), m = Math.max(...g.scores), k = g.scores.filter((x) => x === m).length; g.scores.forEach((x, i) => { if (x === m) win[i] += 1 / k / N; }); }
+  console.log('  老手档有阿远时的胜率：', win.map((x) => (x * 100).toFixed(1) + '%').join(' ')); assert(win[2] > 0.19 && win.every((x) => x < 0.33), win.join());
+});
+test('纪念卡：没有想到两处时，改用对方接住的一句；一句也没接住就没有', () => {
+  let some = 0; for (let s = 0; s < 80; s++) {
+    const g = playAll(s, null, 'duo', 4), c = D.bonds.caught(g), hit = g.history.filter((h) => h.speaker % 2 === 0 && h.rows[2 - h.speaker].hit); assert.equal(!!c, hit.length > 0); if (!c) continue; some++;
+    const h = g.history[c.round - 1]; assert(hit.includes(h)); assert.deepEqual([c.a, c.b, c.line], [h.speaker, 2 - h.speaker, h.line]); assert.equal(c.cards[0], h.options.find((o) => o.author === c.a).card); if (h.outcome === 'all') assert(hit.every((x) => x.outcome === 'all'));
+  }
+  assert(some > 20); assert.equal(D.bonds.caught(playAll(1, null, 'trio')), null); assert.equal(D.bonds.caught(newGame(1, 'x', 'duo')), null);
+});
+test('书架：写完的整本留着，新的在前、不重复、有上限；没写完的不收，坏的略过；没记图的旧册子也读得回来', () => {
+  const W = D.write, go = (b, type, x) => { const r = W.act(b, { type, seq: b.seq, ...x }); assert(r.ok, r.error); return r.book; }, day = '2026-12-31';
+  const whole = (s, mode, id) => { let b = W.create(s, id, mode, ['外婆', '小<b>', '丙', '丁']); while (b.phase !== 'over') b = b.phase === 'write' ? go(b, 'write', { text: '第' + b.pages.length + '张' + b.lines.filter(Boolean).length }) : b.phase === 'guess' ? go(b, 'open') : b.pages.at(-1).gem === undefined ? go(b, 'gem', { no: 0 }) : go(b, 'next'); return b; };
+  let l = []; for (const [i, m] of ['solo', 'duo', 'trio', 'quad'].entries()) { const b = whole(i, m, 'b' + i); l = W.shelve(l, b, day); assert.deepEqual(l[0].pages, b.pages); assert.deepEqual(W.shelve(l, b, day), l); }
+  assert.deepEqual(l.map((x) => x.id), ['b3', 'b2', 'b1', 'b0']); assert.equal(l[3].names, undefined); assert.equal(l[0].names.length, 4); assert.deepEqual(W.readShelf(copy(l)), l); assert.deepEqual(W.shelve(l, W.create(9, 'z', 'solo'), day), l);
+  const broken = copy(l); broken[0].pages.pop(); broken[1].pages[0].card = 'c99'; broken[2].day = '<b>'; broken[3].pages[1].lines[0] = 's01'; assert.deepEqual(W.readShelf(broken).map((x) => [x.id, x.day]), [['b1', '']]); for (const x of [null, {}, 'x', [null, 1, {}]]) assert.deepEqual(W.readShelf(x), []);
+  for (let i = 0; i < 25; i++) l = W.shelve(l, whole(i, 'solo', 'n' + i), day); assert.equal(l.length, W.SHELF); assert.equal(l[0].id, 'n24');
+  let redo = 0; for (const theme of Object.keys(D.THEMES)) for (let s = 0; s < 30; s++) { // 上一版没记图：图对得上就原样，对不上就重发这一张
+    const b = go(W.create(s, 'b', 'duo', undefined, theme), 'draft', { text: '草稿' }), old = copy(b); delete old.card; assert.deepEqual(W.restore(old), b);
+    old.at++; const r = W.restore(old); assert.equal(r.draft, '草稿'); assert(r.lines.every((x) => !x || !D.lineOf(x).cards || D.lineOf(x).cards.includes(r.card))); redo += r.lines.join() !== b.lines.join();
+  }
+  assert(redo > 100, redo);
+});
 test('称呼与“最妙”章：清掉危险字符，只留念不计分', () => {
   const N = D.engine.cleanNames;
   assert.deepEqual(N(['<b>小明', '阿"芳']), ['b小明', '阿芳']); assert.deepEqual(N(['一二三四五', '']), ['一二三四', '乙']);

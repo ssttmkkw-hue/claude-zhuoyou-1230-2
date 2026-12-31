@@ -4,7 +4,8 @@
   'use strict';
   const D = root.Dream, X = D.engine;
   const KINDS = D.KINDS, NAME = { obj: '物件', act: '动作', mood: '气氛', idea: '寓意', hue: '颜色' };
-  const EVEN = [4, 3, 3, 1, 1], BAND = [0.8, 0.94];
+  const EVEN = [4, 3, 3, 1, 1], BAND = [0.8, 0.94], DEEP = [0.65, 0.85];
+  // DEEP：老手档的阿远出题藏深一点。他投票最容易想岔，而他出题时投的正好是另外三个更准的人，和大家一样白就总被全猜中
   // 按席位：权重依次对应物件、动作、气氛、寓意、颜色。阿灯几乎不看气氛，和石头才不会总投同一张；但不能降到零，否则单人局只写气氛词就能占便宜。真人席不用偏好（双人局的第三席也是真人）。
   const TASTE = [null, [9, 8, 1, 1, 1], [6, 14, 11, 6, 2], [8, 7, 9, 3, 2]];
   const GUEST = [8, 7, 5, 9, 1]; // 阿远，单人局里和小潮轮着坐第三席
@@ -65,9 +66,9 @@
 
   function decide(v, rnd) {
     if (v.phase === 'compose') { // 避开本局用过的句子，在超过样本 80% 到 94% 的图句对里选；一组都没有就取最接近的。合格的里头先挑合自己脾气的，再按种子选
-      const used = v.history.map((h) => h.line), pairs = [];
+      const used = v.history.map((h) => h.line), pairs = [], band = v.level === 'hard' && v.guest && v.seat === 2 ? DEEP : BAND;
       for (const card of v.hand) for (const l of D.linesFor(card)) if (!used.includes(l.id) && !D.isLoose(card, l.id)) pairs.push({ card, line: l.id });
-      return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - BAND[0], BAND[1] - q); }, rnd,
+      return best(pairs, (p) => { const q = percentile(p.card, p.line); return Math.min(0, q - band[0], band[1] - q); }, rnd,
         v.level !== 'hard' && X.seatsOf(v.mode)[v.seat].kind === 'ai' ? (p) => Number(leads(p.card, p.line, favOf(v.seat, v.guest))) : undefined);
     }
     const L = levelOf(v.level), like = (c) => fit(c, v.publicLine, tasteOf(L, v.seat, v.guest), L.wide), one = lone(L, v.publicLine);

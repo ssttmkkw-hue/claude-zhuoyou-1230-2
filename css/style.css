@@ -283,7 +283,7 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
 @media (max-height: 860px) { .home.paused ol { display: none; } }
 @media (max-height: 680px) { .home h1 { font-size: 34px; margin-top: 0; } .home ol { font-size: 14px; line-height: 1.42; } }
 @media (max-height: 600px) {
-  .ask { padding: 6px 0; } .ask .note { display: none; } .cover .ask .note { display: block; }
+  .ask { padding: 6px 0; } .ask .note { display: none; } .cover .ask .note, .over.book .ask .note { display: block; }
   .home h1 { font-size: 34px; margin-top: 0; }
   .home ol { font-size: 14px; line-height: 1.42; } .length { margin-top: 6px; } .length.three, .length.pack { margin-top: 6px; }
   .write .hand.n1 { grid-template-columns: minmax(0, 30dvh); } .write .verdict { min-height: 4em; }
@@ -326,3 +326,11 @@ details ul { list-style: none; padding: 0; font-size: 14px; } details li { paddi
   #preview.plain .pv-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 }
 @media (min-width: 1600px) and (min-height: 860px) { .screen.home, .screen.pick, .screen.reveal, .screen.write, .screen.wr, #preview { max-width: 1360px; } }
+/* 书架：一行一本，三张小图加一句话，整行可点。长图预览按原比例缩放 */
+.book-list { list-style: none; padding: 0; } .book-list li { border-bottom: 1px solid var(--line); }
+.spine { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 8px 0; text-align: left; background: none; border: 0; color: inherit; font: inherit; }
+.spine .trio { flex: none; display: flex; } .spine .stamp { width: 48px; } .spine .stamp + .stamp { margin-left: -14px; }
+.spine small { display: block; font-size: 13px; color: var(--mute); } .spine b { font: 700 16px/1.35 var(--serif); overflow-wrap: anywhere; }
+#menu .ops { display: flex; gap: 18px; } #menu .ops .link { padding-left: 0; }
+.poster.tall { width: min(100%, 36dvh); aspect-ratio: 1080 / 2120; }
+.apart .link, .over .ask .link { padding-left: 0; scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom)); }

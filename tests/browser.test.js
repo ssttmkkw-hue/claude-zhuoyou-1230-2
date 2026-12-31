@@ -58,11 +58,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // 分步揭晓：跳到计分。双击最后一票时第二下不应误跳
     const settle = async () => { assert.equal(await has('[data-act=skip]'), true, '没有分步揭晓，或被双击误跳'); await tap('[data-act=skip]'); assert.equal(await has('[data-act=next]'), true); };
     // 等图片画好：尺寸对、不是空白、下载链接真能取到 PNG
-    const painted = async () => {
+    const painted = async (high = 1350) => {
       for (let i = 0; i < 50 && !(await has('#poster img')); i++) await sleep(100);
       const x = await js(`(async()=>{const i=document.querySelector('#poster img');await i.decode();const c=document.createElement('canvas');c.width=108;c.height=135;const g=c.getContext('2d');g.drawImage(i,0,0,108,135);const d=g.getImageData(15,15,78,78).data,s=new Set();for(let k=0;k<d.length;k+=4)s.add(d[k]>>5<<6|d[k+1]>>5<<3|d[k+2]>>5);
         const b=await(await fetch(document.querySelector('#mn-bar a').href)).blob();return {w:i.naturalWidth,h:i.naturalHeight,colors:s.size,type:b.type,size:b.size,name:document.querySelector('#mn-bar a').download}})()`);
-      assert.deepEqual([x.w, x.h, x.type, x.name], [1080, 1350, 'image/png', '梦境投稿箱.png']); assert(x.colors > 5 && x.size > 20000, JSON.stringify(x));
+      assert.deepEqual([x.w, x.h, x.type, x.name], [1080, high, 'image/png', '梦境投稿箱.png']); assert(x.colors > 5 && x.size > 20000, JSON.stringify(x));
     };
     const count = (sel) => js(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 
@@ -370,6 +370,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       }
       console.log('✓ 作者泄漏：6 组对调，整页与大图逐字相同');
     }
+    { // 纪念卡：想到两处的每一对都能做；双人局从没想到两处时改用接住的一句；合作、三人、单人局也有
+      const D = globalThis.Dream, E = D.engine; require('../js/bonds.js');
+      const over = (mode, want, names) => { for (let s = 1; ; s++) { let g = E.newGame(s, 'card' + s, mode, names, 4); while (g.phase !== 'over') g = g.phase === 'reveal' ? E.act(g, { type: 'next', seat: 0, gameId: g.gameId, seq: g.seq }).state : D.ai.step(g, E.pending(g)[0]); if (want(g)) return g; } };
+      for (const [name, w, h, g, title] of [['two', 320, 568, over('duo', (g) => D.bonds.apart(g).length === 2, ['外婆家的', '一二三四']), /外婆家的和一二三四|一二三四和外婆家的/], ['caught', 390, 844, over('duo', (g) => !D.bonds.apart(g).length && D.bonds.caught(g)), /接住了/], ['solo', 390, 844, over('solo', (g) => D.bonds.apart(g).length > 0), /我和/], ['quad', 1363, 768, over('quad', (g) => D.bonds.apart(g).length > 0), /和/]]) {
+        tag = 'card-' + name; await size(w, h); await net(false); await put(g); assert.equal(await count('[data-pair]'), Math.max(1, D.bonds.apart(g).length)); await audit('over'); await js(`document.querySelector('[data-pair]').scrollIntoView({block:'center'})`); await tap('[data-pair]'); await painted(); await audit('poster');
+        assert.match(await js(`document.querySelector('#poster img').alt`), title); assert.match(await js(`document.getElementById('poster-note').textContent`), /称呼/); if (shots) fs.writeFileSync(path.join(shots, tag + '-made.png'), Buffer.from((await js(`document.querySelector('#poster img').src`)).split(',')[1], 'base64')); await tap('#menu [data-act=menu-close]');
+      }
+      await size(390, 844); console.log('✓ 纪念卡');
+    }
     { // 同图异梦：单人一本三张、三人一本；换图、写草稿、切后台遮屏、刷新续写、揭开、盖章、整页做成图片；写的人看不到别人写的
       const W = 'dream-mailbox-write', rec = () => js(`JSON.parse(localStorage.getItem('${W}'))`), type = async (t) => { await js(`document.getElementById('wr-own').value='';document.getElementById('wr-own').dispatchEvent(new Event('input',{bubbles:true}))`); await tap('#wr-own'); await cdp('Input.insertText', { text: t }); await sleep(80); }, off = (s) => js(`document.querySelector('[data-act=${s}]').disabled`);
       for (const [w, h] of [[320, 568], [390, 844], [1363, 768]]) {
@@ -384,7 +393,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           await tap('[data-act=wr-gem][data-i="0"]'); assert.equal(await count('.slip[aria-pressed=true]'), 1); if (i === 2) { await tap('[data-act=wr-gem][data-i="0"]'); assert.equal(await count('.slip[aria-pressed=true]'), 0); } await audit(`open-${i}`); await tap('[data-act=wr-next]');
         }
         assert.equal(await count('.leaf'), 3); assert.equal(await count('.leaf .gem'), 2); await audit('over'); await tap('[data-act=poster][data-page="1"]'); await painted(); await audit('poster'); if (shots) fs.writeFileSync(path.join(shots, tag + '-made.png'), Buffer.from((await js(`document.querySelector('#poster img').src`)).split(',')[1], 'base64')); await tap('#menu [data-act=menu-close]');
+        assert.match(await page(), /已经收上书架/); await tap('.over [data-act=poster][data-whole]'); await painted(2120); await audit('whole'); assert.match(await js(`document.querySelector('#poster img').alt`), /外婆把<b>月亮&借给了我/); if (shots) fs.writeFileSync(path.join(shots, tag + '-book.png'), Buffer.from((await js(`document.querySelector('#poster img').src`)).split(',')[1], 'base64')); await tap('#menu [data-act=menu-close]');
         await tap('[data-act=wr-out]'); assert.equal(await rec(), null); assert.deepEqual(await js(`JSON.parse(localStorage.getItem('dream-mailbox-album')).map(x=>x.line)`), ['w:好', 'w:外婆把<b>月亮&借给了我']); assert.match(await page(), /看图各写一句/);
+        // 书架：从首页翻开，单页和整本都能做成图片，扔掉要点两下
+        const back = '#menu [data-act=shelf-open]', kept = () => js(`JSON.parse(localStorage.getItem('dream-mailbox-shelf')).length`); await reload(); await home(); await tap('[data-act=write]'); assert.match(await js(`document.getElementById('mn-body').innerText`), /翻看写过的 1 本/); await audit('setup-shelf');
+        await tap('[data-act=shelf]'); assert.equal(await count('.spine'), 1); await audit('shelf'); await twice('.spine'); assert.deepEqual([await count('#menu .leaf'), await count('#menu .leaf .gem'), await count('#menu .leaf b b')], [3, 2, 0]); assert.equal(await kept(), 1, '双击翻开不应误扔');
+        await tap('#menu [data-act=poster][data-page="0"]'); await painted(); await tap(back); await tap('#menu [data-act=poster][data-whole]'); await painted(2120); await audit('shelf-poster'); await tap(back);
+        await tap('[data-act=shelf-del]'); assert.equal(await kept(), 1, '第一下只是问'); await tap('[data-act=shelf-del]'); assert.equal(await kept(), 0); assert.equal(await count('.spine'), 0); await tap('#menu [data-act=menu-close]');
       }
       tag = 'write-trio'; await size(320, 568); await fresh(); await home(); await tap('[data-act=write]'); await tap('[data-act=wr-people][data-n=trio]'); await js(`document.getElementById('name-1').value='外婆家的'`); await tap('[data-act=wr-people][data-n=quad]'); assert.equal(await js(`document.getElementById('name-1').value`), '外婆家的'); await audit('setup'); await tap('[data-act=wr-people][data-n=trio]'); await tap('[data-act=wr-start]');
       for (const [k, n] of [['甲', 0], ['外婆家的', 1], ['丙', 2]]) {

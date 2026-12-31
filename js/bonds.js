@@ -61,5 +61,11 @@
     });
     return all.sort((x, y) => x.common.length - y.common.length || x.round - y.round).slice(0, max || 2);
   }
-  D.bonds = { apart, GAMES, named, read, log, find, sum, verdict };
+  // 双人局里两人从没想到两处时，纪念卡改用对方接住的一句：先挑别人没全看懂的，同样的取最近一轮。一次也没接住就返回 null
+  function caught(st) {
+    if (st.mode !== 'duo') return null;
+    const l = st.history.filter((h) => h.speaker % 2 === 0 && h.rows[2 - h.speaker].hit), h = l.filter((x) => x.outcome === 'some').pop() || l.pop();
+    return h ? { round: h.round, line: h.line, kind: 'caught', a: h.speaker, b: 2 - h.speaker, cards: [h.options.find((o) => o.author === h.speaker).card], common: [] } : null;
+  }
+  D.bonds = { apart, caught, GAMES, named, read, log, find, sum, verdict };
 })(typeof window !== 'undefined' ? window : globalThis);
