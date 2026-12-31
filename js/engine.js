@@ -270,6 +270,7 @@
       need(typeof x.gameId === 'string' && isMode(x.mode) && PHASES.includes(x.phase) && D.ROUND_CHOICES.includes(x.rounds));
       need(x.team === undefined || (x.team === true && x.mode === 'duo')); const kind = kindOf(x);
       need(x.level === undefined || x.level === 'easy' || x.level === 'hard'); need(x.theme === undefined || D.isTheme(x.theme)); need(x.guest === undefined || (x.guest === true && x.mode === 'solo'));
+      need(x.week === undefined || (D.weekly.isWeek(x.week) && x.mode === 'solo' && x.rounds === 4 && x.level === undefined && !!x.theme)); // 每周梦境的局
       need([x.seed, x.rng, x.seq].every((n) => Number.isInteger(n) && n >= 0) && Number.isInteger(x.round) && x.round >= 1 && x.round <= x.rounds);
       const settled = x.phase === 'reveal' || x.phase === 'over', drawn = x.phase !== 'compose' && x.phase !== 'submit';
       need(x.speaker === (x.round - 1) % 4 && x.history.length === x.round - (settled ? 0 : 1) && (x.phase !== 'over' || x.round === x.rounds));

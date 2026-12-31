@@ -67,5 +67,20 @@
     const l = st.history.filter((h) => h.speaker % 2 === 0 && h.rows[2 - h.speaker].hit), h = l.filter((x) => x.outcome === 'some').pop() || l.pop();
     return h ? { round: h.round, line: h.line, kind: 'caught', a: h.speaker, b: 2 - h.speaker, cards: [h.options.find((o) => o.author === h.speaker).card], common: [] } : null;
   }
-  D.bonds = { apart, caught, GAMES, named, read, log, find, sum, verdict };
+  /* 合作局的配合：把每一轮归到一类。
+     真人出题 4 种：pure 只有队友懂，some 队友和一台机器懂，leak 全懂了，lost 队友没懂；机器出题看两位各猜中几次，自己人骗自己人另记一笔。
+     best：最漂亮的一轮，先挑 pure，再挑 some，同样的取先出现的，没有就是 null。 */
+  function duet(history) {
+    const r = { said: 0, pure: 0, some: 0, leak: 0, lost: 0, heard: 0, right: 0, friendly: 0, best: null, trip: null };
+    for (const h of history) {
+      const hit = (i) => h.rows[i].hit;
+      if (h.speaker % 2) { r.heard += 2; r.right += Number(hit(0)) + Number(hit(2)); }
+      if (h.speaker % 2) { const own = [[0, 2], [2, 0]].filter(([a, b]) => h.options[h.votes[b]].author === a); r.friendly += own.length; if (own.length && !r.trip) r.trip = { round: h.round, from: own[0][0], to: own[0][1], line: h.line, card: h.options[h.votes[own[0][1]]].card }; continue; }
+      const mate = 2 - h.speaker, bots = Number(hit(1)) + Number(hit(3)), kind = !hit(mate) ? 'lost' : ['pure', 'some', 'leak'][bots];
+      r.said++; r[kind]++;
+      if ((kind === 'pure' || kind === 'some') && (!r.best || (kind === 'pure' && r.best.kind === 'some'))) r.best = { kind, round: h.round, a: h.speaker, b: mate, line: h.line, card: h.options.find((o) => o.author === h.speaker).card };
+    }
+    return r;
+  }
+  D.bonds = { duet, apart, caught, GAMES, named, read, log, find, sum, verdict };
 })(typeof window !== 'undefined' ? window : globalThis);

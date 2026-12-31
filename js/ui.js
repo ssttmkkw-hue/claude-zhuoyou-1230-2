@@ -101,6 +101,27 @@
     return r.ok;
   }
   // 机器依次暗选，直到只差人的选择。人是出题者时，先让人看清四张图再揭票。
+  /* 每周梦境：同一周大家同一副牌，走正常的单人局，只记第一次玩完的成绩。 */
+  const WEEKLY = 'dream-mailbox-weekly', K = D.weekly;
+  let weekMem = []; // 存不进去时靠内存
+  const weeks = () => { try { const l = K.read(JSON.parse(localStorage.getItem(WEEKLY))); return l.length ? l : weekMem; } catch (e) { return weekMem; } };
+  function putWeeks(l) { weekMem = l; try { localStorage.setItem(WEEKLY, JSON.stringify(l)); } catch (e) { /* 关掉页面就没了 */ } }
+  const weekName = (x) => `第 ${K.numberOf(x.week)} 周，${D.THEMES[x.theme].name}`;
+  function weekHint() { // 首页入口上的一句话
+    const w = K.of(today()), x = K.find(weeks(), w.week);
+    return x ? `得了 ${x.score} 分` : paused && paused.week === w.week && paused.phase !== 'over' ? `玩到第 ${paused.round} 轮` : `本周${D.THEMES[w.theme].name}`;
+  }
+  const weekTally = (x) => `<dl class="tally"><div><dt>这一周</dt><dd>${x.score} 分</dd></div><div><dt>连着玩</dt><dd>${K.streak(weeks(), x.week)} 周</dd></div><div><dt>最好一周</dt><dd>${K.best(weeks())} 分</dd></div></dl>`;
+  const weekShare = (x) => `梦境投稿箱 每周梦境 ${weekName(x)}\n我得了 ${x.score} 分，第 ${x.place} 名\n四轮：${x.gains.map((n) => '+' + n).join(' ')}\n${location.origin}${location.pathname}`;
+  // 终局多出的一段
+  function weekHtml() {
+    const x = K.find(weeks(), game.week); if (!x) return '';
+    return `<h2>每周梦境 ${weekName(x)}</h2>${weekTally(x)}<p class="note">${x.id === game.gameId ? '这一周，大家拿到的牌都一样。发给朋友，比比谁更会寄梦。' : '这一周的成绩已经记过，只算第一次玩完的那局。'}</p><button class="link" data-act="wk-share" data-n="${x.week}">分享这一周的成绩</button>`;
+  }
+  async function shareText(t) {
+    if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(t); toast('成绩已复制，粘贴给朋友吧'); } catch (e) { sheet('复制这段发给朋友', `<p class="copy">${esc(t).replace(/\n/g, '<br>')}</p>`, '<button class="btn main" data-act="menu-close">关闭</button>'); }
+  }
   function runAI(openVotes) {
     for (;;) {
       if (game.phase === 'vote' && !openVotes && !seats().some((s, i) => s.kind === 'human' && i !== game.speaker)) return;
@@ -124,7 +145,7 @@
   // 一次确认之后：机器行动、存档，再决定下一屏给谁看
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   function advance(openVotes, fresh) { // fresh：刚投完票，揭晓要分步演
-    runAI(openVotes); save(); if (game.phase === 'over' && party()) putBonds(B.log(bondBook(), game, today())); guard(); clearTimeout(actTimer);
+    runAI(openVotes); save(); if (game.phase === 'over' && party()) putBonds(B.log(bondBook(), game, today())); if (game.phase === 'over' && game.week) putWeeks(K.log(weeks(), game)); guard(); clearTimeout(actTimer);
     act = fresh && game.phase === 'reveal' && !still.matches ? 0 : null; if (act === 0) shownAt = -999;
     if (party() && turn() !== me) unload();
     render(true);
@@ -364,12 +385,12 @@
     const on = paused && paused.phase !== 'over' ? paused : null;
     app.innerHTML = `<section class="screen home${on ? ' paused' : ''}">
       <div class="head"><h1>梦境投稿箱</h1><div class="tools${album().length && bondBook().length ? ' all' : ''}">${album().length ? '<button class="link" data-act="album">剪贴簿</button>' : ''}${bondBook().length ? '<button class="link" data-act="bonds">默契簿</button>' : ''}<button class="link" data-act="prefs">设置</button></div><p class="lead">挑一张梦，配一句话，寄给别人猜。</p></div>
-      <div class="fan"><button class="entry" data-act="daily">${stamp('c78', false)}<span class="letter"><b>每日一梦</b><span>${dailyHint()}</span></span></button><button class="entry" data-act="write">${stamp('c75', false)}<span class="letter"><b>同图异梦</b><span>${writeHint()}</span></span></button></div>
+      <div class="fan"><button class="entry" data-act="daily">${stamp('c78', false)}<span class="letter"><b>每日一梦</b><span>${dailyHint()}</span></span></button><button class="entry" data-act="write">${stamp('c75', false)}<span class="letter"><b>同图异梦</b><span>${writeHint()}</span></span></button><button class="entry" data-act="weekly">${stamp('c93', false)}<span class="letter"><b>每周梦境</b><span>${weekHint()}</span></span></button></div>
       <div>${RULES}
       <div class="length" role="group" aria-label="一局几轮">${D.ROUND_CHOICES.map((n) => `<button data-act="rounds" data-n="${n}" aria-pressed="${n === rounds}"><b>${n} 轮</b> 每人出题${n === 4 ? '一' : '两'}次</button>`).join('')}</div>
       <div class="length three" role="group" aria-label="机器水平">${X.LEVELS.map((x) => `<button data-act="level" data-n="${x}" aria-pressed="${x === level}"><b>${LEVEL_NAME[x]}</b>机器</button>`).join('')}</div>
       <div class="length pack" role="group" aria-label="主题图卡"><span>图卡</span>${[['', '不限'], ...Object.entries(D.THEMES).map(([k, x]) => [k, x.name])].map(([k, t]) => `<button data-act="theme" data-n="${k}" aria-pressed="${k === theme}"><b>${t}</b></button>`).join('')}</div>${canSave ? '' : '<p class="note"><b class="warn">浏览器不让保存，本局无法续玩。</b></p>'}
-      ${on ? `<div class="bar first"><button class="btn main" data-act="resume">继续${on.team ? '双人合作' : PARTY_NAME[on.mode] || '单人'}局第 ${on.round} 轮</button></div>` : ''}
+      ${on ? `<div class="bar first"><button class="btn main" data-act="resume">继续${on.week ? '每周梦境' : on.team ? '双人合作' : PARTY_NAME[on.mode] || '单人'}${on.week ? '' : '局'}第 ${on.round} 轮</button></div>` : ''}
       <div class="bar"><button class="btn ${on ? 'ghost' : 'main'}" data-act="start" data-mode="solo">单人开局</button><button class="btn ghost" data-act="start" data-mode="${people}">多人同机</button><button class="btn ghost menu${learned ? '' : ' hot'}" data-act="lesson">教学</button></div></div></section>`;
   }
   // 交接页：除了已经公开的那句话，不含任何本轮信息，接手的人点了才渲染手牌
@@ -562,6 +583,15 @@
     const caught = duo ? v.history.filter((h) => h.speaker % 2 === 0 && h.rows[2 - h.speaker].hit) : [];
     return `<h2>谁懂谁</h2><p class="bond">${say}</p><ul class="why">${rows.map((x) => x.li).join('')}</ul>${caught.length ? `<p class="caught">${caught.map((h) => `<span>${n(2 - h.speaker)}接住了${n(h.speaker)}的「${text(h.line)}」</span>`).join('')}</p>` : ''}`;
   }
+  // 合作局的配合：出的题各落在哪一类，最漂亮的一轮，再给一条下次的打法。只说发生过的事，不评价人
+  function duetHtml(v) {
+    const d = B.duet(v.history), n = (i) => seats()[i].name, KIND = [['pure', '只有队友懂'], ['some', '队友懂，机器懂一台'], ['leak', '队友懂，机器也全懂'], ['lost', '队友没懂']];
+    const tip = d.leak >= 1 && d.leak >= d.lost ? '有的句子机器也全看懂了。下次少写图里的东西，多用只有你们知道的事。' : d.lost > d.pure + d.some ? '队友没接住的多一些。下次挑一处对方也会先看到的地方来写。' : d.friendly > 1 ? '交图时想想队友会不会上当，自己人被骗走就少一次猜中的机会。' : d.right * 2 < d.heard ? '机器出的题丢分多。它们出题多半有偏好，先想想是谁出的。' : '配合得很顺。想再难一点，就把机器调高一档。';
+    const li = (m, small) => `<li>${stamp(m.card)}<span><small>第 ${m.round} 轮，${small}</small><b>「${text(m.line)}」</b></span></li>`;
+    return `<h2>这一局的配合</h2><p class="bond">你们出了 ${d.said} 道题，队友看懂 ${d.said - d.lost} 道。机器出的题，两位一共猜了 ${d.heard} 次，中了 ${d.right} 次。</p>
+      <ul class="duet">${KIND.map(([k, t]) => `<li class="${k}"><span>${t}</span><i aria-hidden="true">${'<b></b>'.repeat(d[k])}</i><strong>${d[k]} 道</strong></li>`).join('')}</ul>
+      ${d.best || d.trip ? `<ul class="gem-list moments">${d.best ? li(d.best, d.best.kind === 'pure' ? `只有${n(d.best.b)}看懂了${n(d.best.a)}` : `${n(d.best.b)}看懂了${n(d.best.a)}，机器只懂一台`) : ''}${d.trip ? li(d.trip, `${n(d.trip.to)}被${n(d.trip.from)}的图骗走了`) : ''}</ul>` : ''}<p class="note">${tip}</p>`;
+  }
   // 跨局的默契。这一局没计进去时，说清楚是同牌重玩还是没填称呼
   function bondsLong() {
     const t = seats(), H = humans(), list = bondBook(), known = H.filter((i) => B.named(t[i].name)); if (!canSave) return '';
@@ -598,6 +628,8 @@
     app.innerHTML = `<section class="screen over"><div class="ask"><h1>${!game.team ? title : won > 0 ? `${pair()}赢了机器` : won ? '这一局机器赢了' : '和机器打平了'}</h1></div>
       ${game.team ? `<ol class="rank sides">${[[pair(), two[0]], ['阿灯和石头', two[1]]].map(([n, x]) => `<li${x === Math.max(...two) ? ' class="top"' : ''}><b>${n}</b><strong>${x} 分</strong></li>`).join('')}</ol><h2>各自得分</h2>` : ''}
       <ol class="rank">${rank.map((r) => `<li class="s${r.i}${r.n === top ? ' top' : ''}"><span>第 ${r.place} 名</span><b>${seatName(r.i)}</b><strong>${r.n} 分</strong></li>`).join('')}</ol>
+      ${game.week ? weekHtml() : ''}
+      ${game.team ? duetHtml(v) : ''}
       ${momentsHtml(v)}
       ${bonds(v)}
       ${apartHtml()}
@@ -766,11 +798,15 @@
     daily() { const d = D.daily.of(today()), r = dailyRecord(d); daily = { d, r, at: r.picks.length, no: -1, open: false }; guard(); render(true); },
     'dl-next'() { daily.at++; daily.no = -1; daily.open = false; if (daily.at > 2) D.sound.play('over'); guard(); render(true); },
     'dl-out'() { daily = null; guard(); render(true); },
-    async 'dl-share'() {
-      const t = dailyShare();
-      if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-      try { await navigator.clipboard.writeText(t); toast('成绩已复制，粘贴给朋友吧'); } catch (e) { sheet('复制这段发给朋友', `<p class="copy">${esc(t).replace(/\n/g, '<br>')}</p>`, '<button class="btn main" data-act="menu-close">关闭</button>'); }
+    'dl-share'() { shareText(dailyShare()); },
+    weekly() {
+      const w = K.of(today()), l = weeks(), x = K.find(l, w.week), t = D.THEMES[w.theme], old = paused && paused.phase !== 'over', mine = old && paused.week === w.week, past = l.filter((y) => y.week !== w.week).slice(0, 6);
+      sheet(`第 ${w.no} 周：${t.name}`, `<p>多发${t.about}的图。四轮单人局，机器是普通水平。</p><p>这一周，大家拿到的牌都一样。只记第一次玩完的成绩，下周一换新的。</p>${x ? weekTally(x) : ''}${old && !mine && !x ? `<p>你还有一局停在第 ${paused.round} 轮，现在开始，那局就不能再续。</p>` : ''}${past.length ? `<h3>前几周</h3><ul class="why">${past.map((y) => `<li><b>${weekName(y)}</b> ${y.score} 分，第 ${y.place} 名</li>`).join('')}</ul>` : ''}`,
+        `${x ? `<button class="btn main" data-act="wk-share" data-n="${w.week}">分享成绩</button>` : mine ? `<button class="btn main" data-act="wk-resume">继续第 ${paused.round} 轮</button>` : '<button class="btn main" data-act="wk-start">开始</button>'}<button class="btn ghost" data-act="menu-close">返回</button>`);
     },
+    'wk-start'() { menuBox.close(); game = K.game(K.of(today()), 'g' + randomSeed().toString(36)); paused = null; me = 0; advance(); },
+    'wk-resume'() { menuBox.close(); acts.resume(); },
+    'wk-share'(b) { const x = K.find(weeks(), b.dataset.n); if (menuBox.open) menuBox.close(); if (x) shareText(weekShare(x)); },
     resume() { game = paused; paused = null; me = party() ? null : 0; advance(); },
     reclaim() {
       away = false; game = load();
@@ -848,7 +884,7 @@
     gem(b) { if (send('gem', { no: Number(b.dataset.i) })) { if (game.history[game.round - 1].gem !== undefined) D.sound.play('seal'); render(); app.querySelectorAll('.gems .thumb')[b.dataset.i].focus({ preventScroll: true }); } },
     take() { me = turn(); guard(); render(true); },
     menu() {
-      sheet(`第 ${game.round} 轮，共 ${game.rounds} 轮`, `${crowd() ? ballotHtml() : ''}<div class="helps">${soundBtn()}${hueBtn()}</div>${RULES}${game.team ? `<p>${TEAM_RULE}</p>` : ''}<p>${levelNote()}</p>${game.theme ? `<p>本局多发${D.THEMES[game.theme].about}的图。</p>` : ''}<p>${canSave ? '进度已自动保存，刷新或关掉页面都能接着玩。' : '浏览器不让保存，本局无法续玩。'}${navigator.serviceWorker && navigator.serviceWorker.controller ? '游戏已存到本机，断网也能打开。' : ''}</p>`, '<button class="btn main" data-act="menu-close">继续玩</button><button class="btn ghost" data-act="home">回首页</button>'); menuBox.scrollTop = 0; // 开关放在最前，矮屏不用滚
+      sheet(`第 ${game.round} 轮，共 ${game.rounds} 轮`, `${crowd() ? ballotHtml() : ''}<div class="helps">${soundBtn()}${hueBtn()}</div>${RULES}${game.team ? `<p>${TEAM_RULE}</p>` : ''}<p>${levelNote()}</p>${game.week ? `<p>这是每周梦境第 ${K.numberOf(game.week)} 周，大家的牌都一样。</p>` : ''}${game.theme ? `<p>本局多发${D.THEMES[game.theme].about}的图。</p>` : ''}<p>${canSave ? '进度已自动保存，刷新或关掉页面都能接着玩。' : '浏览器不让保存，本局无法续玩。'}${navigator.serviceWorker && navigator.serviceWorker.controller ? '游戏已存到本机，断网也能打开。' : ''}</p>`, '<button class="btn main" data-act="menu-close">继续玩</button><button class="btn ghost" data-act="home">回首页</button>'); menuBox.scrollTop = 0; // 开关放在最前，矮屏不用滚
     },
     'menu-close'() { menuBox.close(); },
     home() {
